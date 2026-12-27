@@ -2,6 +2,16 @@
 import {ref,computed,watch,onMounted,onBeforeUnmount,defineAsyncComponent} from 'vue'
 import {Network, ListRestart, ScanLine, Fingerprint} from 'lucide-vue-next'
 import {useTurns} from './useTurns'
+import {LayoutDashboard,UsersRound} from 'lucide-vue-next'
+import {useProfiles,postApi} from './profiles'
+import {cliCommand} from './cliCommand'
+import {useDesk} from './useDesk'
+import './shell3.css'
+const WorkDesk=defineAsyncComponent(()=>import('./WorkDesk.vue'))
+const HistorySearch=defineAsyncComponent(()=>import('./HistorySearch.vue'))
+const Environments=defineAsyncComponent(()=>import('./Environments.vue'))
+const {meta,profiles,current,profile,choose:chooseProfile,refresh:refreshProfiles,syncError}=useProfiles()
+const searchVisited=ref(false),pendingVisit=ref(null),notice=ref(''),focusTurn=ref('')
 const BranchMap=defineAsyncComponent(()=>import('./BranchMap.vue'))
 const Recovery=defineAsyncComponent(()=>import('./Recovery.vue'))
 const TokenLab=defineAsyncComponent(()=>import('./TokenLab.vue'))
@@ -11,13 +21,15 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import {Activity, ArrowDownUp, ArrowLeft, ArrowUpRight, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Copy, Check, Database, Eye, EyeOff, FolderOpen, GitFork, History, Layers, ListFilter, MessageSquare, Moon, PanelsTopLeft, Pin, RefreshCw, Search, Sun, X, Zap, Cpu, Clock3, CircleAlert, SlidersHorizontal, Download, Gauge} from 'lucide-vue-next'
 import Plot from './Plot.vue'
 import {useMonitor,fmt,short,ratio,cls,percent,date,clock,ago,stamp,sum} from './useMonitor'
-const selected=ref(''), section=ref(0), search=ref(''), filter=ref('all'), directory=ref(''), sort=ref('updated'), page=ref(1)
-const {overview:o,status,detail,now,online,pending,failed,reload,loadDetail}=useMonitor(selected)
-const tabs=[['会话监控',PanelsTopLeft],['用量分析',ChartNoAxesCombined],['压缩记录',Layers],['会话图谱',Network],['恢复中心',ListRestart],['Token 透视',ScanLine],['开发者画像',Fingerprint]]
-const navOrder=[0,1,5,3,4,6,2]
+const selected=ref(''), section=ref(7), search=ref(''), filter=ref('all'), directory=ref(''), sort=ref('updated'), page=ref(1)
+const {overview:o,status,detail,now,online,pending,failed,reload,loadDetail}=useMonitor(selected,profile)
+const tabs=[['会话监控',PanelsTopLeft],['用量分析',ChartNoAxesCombined],['压缩记录',Layers],['会话图谱',Network],['恢复中心',ListRestart],['Token 透视',ScanLine],['开发者画像',Fingerprint],['工作台',LayoutDashboard],['历史搜索',Search],['环境管理',UsersRound]]
+const navOrder=[7,0,3,4,1,5,2,6,9]
 const focusId=ref('')
-const {turns,ready:turnsReady,error:turnError,pending:turnPending,refresh:refreshTurns}=useTurns(o,computed(()=>section.value>=4))
-function visit(tab,id=''){
+const {turns,ready:turnsReady,error:turnError,pending:turnPending,refresh:refreshTurns}=useTurns(o,computed(()=>section.value>=4&&section.value<=6),profile)
+function visit(tab,id='',turn=''){
+  notice.value='';pendingVisit.value=null;focusTurn.value=turn
+  if(tab===8)searchVisited.value=true
   panel.value='';focusId.value=id;section.value=tab
   window.scrollTo(0,0)
 }
@@ -29,12 +41,32 @@ function save(key,value){
   try{localStorage.setItem(key,JSON.stringify(value))}catch{/* Private browsing can disable storage. */}
 }
 const dark=ref(preference('dark',false)===true), hidden=ref(preference('privacy',false)===true)
-const pins=preference('pins',[])
-const favorites=ref(Array.isArray(pins)?pins:[]), panel=ref(''),copied=ref(false)
+const desk=useDesk(profiles,profile,hidden)
+const favorites=ref([]), panel=ref(''),copied=ref(false)
+const resumeInfo=ref(''),launching=ref(false),resumeBox=ref(null)
+const resumeCommand=computed(()=>!hidden.value&&current.value?cliCommand(meta.value.windows,current.value.home,'resume','',selected.value):'')
+watch([profile,selected,panel,hidden],()=>{resumeInfo.value='';if(resumeBox.value)resumeBox.value.open=false})
+async function resume(launch){
+  if(!resumeCommand.value||launching.value)return
+  const id=profile.value,session=selected.value
+  launching.value=true
+  let result=''
+  try{
+    if(launch){
+      await postApi('/api/profiles/cli',{id,session,action:'resume'})
+      result='已请求在新终端打开会话，请在 CLI 中确认。'
+    }else{
+      await navigator.clipboard.writeText(resumeCommand.value)
+      result='已复制，可粘贴到本机终端。'
+    }
+  }catch(e){result=launch?e.message:'无法复制，请手动选择命令。'}
+  finally{launching.value=false}
+  if(!hidden.value&&id===profile.value&&session===selected.value)resumeInfo.value=result
+}
 const isPinned=id=>favorites.value.includes(id)
 function toggle(id) {
   favorites.value=isPinned(id)?favorites.value.filter(x=>x!==id):[...favorites.value,id]
-  save('pins',favorites.value)
+  save('pins.'+profile.value,favorites.value)
 }
 watch(dark,v=>save('dark',v))
 watch(hidden,v=>{search.value='';save('privacy',v)},{flush:'sync'})
@@ -137,24 +169,69 @@ function download(){
  const csv=['会话 ID,输入,其中缓存,输出,其中推理,合计,响应次数,最近上下文,窗口,占用百分比,压缩次数,采样时间',...list.map(r=>r.join(','))].join('\r\n')
  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));link.download='codex-insight-'+date(now.value)+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
 }
-const key=e=>{if(e.key==='Escape')panel.value=''}
+watch(profile,id=>{
+  clear();focusId.value='';focusTurn.value='';pendingVisit.value=null;notice.value=''
+  panel.value='';packPage.value=1;packGroup.value='all'
+  const p=preference('pins.'+id,current.value?.primary?preference('pins',[]):[])
+  favorites.value=Array.isArray(p)?p:[]
+},{flush:'sync'})
+async function switchProfile(id){
+  await refreshProfiles()
+  if(id&&chooseProfile(id))visit(0)
+  desk.refresh()
+}
+function crossVisit(env,sid,turn,dest){
+  if(!chooseProfile(env)){notice.value='环境已移除，请刷新。';refreshProfiles();return}
+  pendingVisit.value={env,sid,turn,dest}
+}
+watch([pendingVisit,o],([job,v])=>{
+  if(!job||job.env!==profile.value||!v.status?.ready)return
+  pendingVisit.value=null
+  if(!sessionMap.value.has(job.sid)){notice.value='此会话暂不在索引中。';return}
+  if(job.dest==='detail'){inspect(job.sid);return}
+  visit(job.dest==='token'?5:4,job.sid,job.turn)
+})
+const key=e=>{
+  if(e.key==='Escape')panel.value=''
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
+    e.preventDefault();visit(8)
+  }
+}
 onMounted(()=>window.addEventListener('keydown',key))
 onBeforeUnmount(()=>window.removeEventListener('keydown',key))
 </script>
 
 <template>
 <div class="app" :class="{dark}">
-<header><div class="bar wrap">
-  <div class="logo"><img src="/mark.svg" alt="" width="36" height="36">Codex <strong>Insight</strong><small>2.0</small></div>
-  <nav aria-label="功能导航"><button v-for="idx in navOrder" :class="{on:section===idx}" :key="idx" :aria-current="section===idx?'page':undefined" @click="visit(idx)"><component :is="tabs[idx][1]" :size="17"/>{{tabs[idx][0]}}</button></nav>
-  <div class="topTools">
-    <span class="connection" :class="{bad:!online||!status.healthy}"><i></i>{{!online?'连接中':!status.healthy?'采集异常':!ready?'正在索引':'实时同步'}}</span>
-    <button class="icon" :title="hidden?'显示会话标题':'隐藏会话标题'" @click="hidden=!hidden"><EyeOff v-if="hidden"/><Eye v-else/></button>
-    <button class="icon" :title="dark?'切换浅色':'切换深色'" @click="dark=!dark"><Sun v-if="dark"/><Moon v-else/></button>
-    <button class="icon" title="统计说明" @click="panel='help'"><CircleHelp/></button>
+<header class="shell3"><div class="wrap">
+  <div class="shellRow">
+    <button class="logo" title="返回工作台" @click="visit(7)"><img src="/mark.svg" alt="" width="34" height="34">Codex <strong>Insight</strong><small>3.0</small></button>
+    <button class="omni" :class="{chosen:section===8}" title="搜索历史会话" aria-label="历史搜索" @click="visit(8)"><Search :size="16"/><span>搜索消息、文件、命令…</span><kbd>Ctrl K</kbd></button>
+    <div class="topTools">
+      <span class="connection" :class="{bad:!online||!status.healthy}"><i></i>{{!online?'连接中':!status.healthy?'采集异常':!ready?'正在索引':'实时同步'}}</span>
+      <label class="envSelect" title="当前分析环境"><Layers :size="15"/>
+        <select aria-label="当前分析环境" :value="profile" @change="chooseProfile($event.target.value)">
+          <option v-for="(env,i) in profiles" :key="env.id" :value="env.id">{{hidden?'环境 '+(i+1):env.name}}</option>
+        </select><ChevronDown :size="14"/>
+      </label>
+      <button class="icon" :title="hidden?'显示会话标题':'隐藏会话标题'" @click="hidden=!hidden"><EyeOff v-if="hidden"/><Eye v-else/></button>
+      <button class="icon" :title="dark?'切换浅色':'切换深色'" @click="dark=!dark"><Sun v-if="dark"/><Moon v-else/></button>
+      <button class="icon" title="统计说明" @click="panel='help'"><CircleHelp/></button>
+    </div>
   </div>
+  <nav aria-label="功能导航" class="shellNav">
+    <button v-for="idx in navOrder" :class="{on:section===idx}" :key="idx" :aria-current="section===idx?'page':undefined" @click="visit(idx)">
+      <component :is="tabs[idx][1]" :size="16"/>{{tabs[idx][0]}}<b v-if="idx===7&&desk.count" class="shellCount">{{desk.count>99?'99+':desk.count}}</b>
+    </button>
+  </nav>
 </div></header>
 <main class="wrap">
+ <div v-if="syncError" class="banner msg3" role="alert">无法获取本机环境列表。<button @click="refreshProfiles">重新连接</button></div>
+ <div v-if="pendingVisit||notice" class="banner msg3" role="status">{{pendingVisit?'正在定位目标会话…':notice}}<button @click="pendingVisit=null;notice=''"><X :size="15"/></button></div>
+ <WorkDesk v-if="section===7" :desk="desk" :profiles="profiles" :profile="profile" :hidden="hidden" @visit="crossVisit"/>
+ <HistorySearch v-if="searchVisited" v-show="section===8" :active="section===8" :profiles="profiles" :profile="profile" :hidden="hidden" @visit="crossVisit"/>
+ <Environments v-if="section===9" :meta="meta" :profile="profile" :hidden="hidden" @selected="switchProfile" @refresh="refreshProfiles"/>
+ <template v-if="section<7">
  <div class="heading"><h1>{{tabs[section][0]}}</h1><div class="clock"><span>{{status.checked?'同步于 '+clock(status.checked):'等待首次采集'}}</span><button class="icon" title="刷新数据" @click="reload(true)"><RefreshCw :class="{spin:pending}"/></button></div></div>
  <div v-if="!online||!status.healthy||!status.ready" class="banner"><Activity :size="17"/>{{!online?'正在连接本地服务，已有数据保留至上次同步。':!status.healthy?'暂时无法读取会话目录，请检查 CODEX_HOME 或访问权限。':'首次建立索引中　'+status.scanned+' / '+status.found}}</div>
  <div v-if="(o.sessions.length&&!o.catalog)||o.errors||o.unreadable" class="banner"><CircleAlert :size="16"/>{{!o.catalog?'会话目录库不可用，暂以 ID 显示标题。':''}}{{o.errors||o.unreadable?'有 '+o.errors+' 条异常日志、'+o.unreadable+' 个文件或目录暂时无法读取。':''}}</div>
@@ -258,15 +335,17 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
  <template v-else>
   <div v-if="turnError" class="banner" role="alert"><CircleAlert :size="16"/>轮次同步失败，已保留上次加载的数据。<button @click="refreshTurns">重新加载</button></div>
   <section v-if="!turnsReady" class="card empty" role="status"><RefreshCw :class="{spin:turnPending}"/>{{turnError?'等待重新同步':'正在加载本地轮次统计'}}</section>
-  <component v-else :is="section===4?Recovery:section===5?TokenLab:Portrait" :key="status.instance" :sessions="all" :turns="turns" :focus-id="focusId" :hidden="hidden" :dark="dark" @open="inspect" @branch="visit(3,$event)" @recover="visit(4,$event)" @lab="visit(5,$event)"/>
+  <component v-else :is="section===4?Recovery:section===5?TokenLab:Portrait" :key="status.instance" :sessions="all" :turns="turns" :focus-id="focusId" :focus-turn="focusTurn" :profile="profile" :hidden="hidden" :dark="dark" @open="inspect" @branch="visit(3,$event)" @recover="visit(4,$event)" @lab="visit(5,$event)"/>
  </template>
- <footer><span>Codex Insight 2.0　 ·　 本机只读</span><span>{{section<=2?'顶部指标覆盖所有目录　·　迷你图显示近 24 小时':'本机日志分析　·　不调用模型'}}</span></footer>
+ </template>
+ <footer><span>Codex Insight 3.0　 ·　 本机分析</span><span>{{section<=2?'顶部指标覆盖所有目录　·　迷你图显示近 24 小时':'本机日志分析　·　不调用模型'}}</span></footer>
 </main>
 <div v-if="panel" class="overlay" @click.self="panel=''">
  <section class="drawer" role="dialog" aria-modal="true" :aria-label="panel==='help'?'统计说明':'会话详情'">
    <div class="between drawerHead"><h2>{{panel==='help'?'统计说明':'会话详情'}}</h2><button title="关闭" class="icon" @click="panel=''"><X/></button></div>
    <template v-if="panel==='help'">
     <div class="help">
+    <h3>环境与待办怎样切换？</h3><p>工作台默认汇总所有环境。其余分析页跟随右上角的环境选择。用 Ctrl K 进入历史搜索，需要时再启用跨环境查询。环境管理提供独立的 Codex CLI 启动入口。打开隐私模式会隐藏标题及路径，分享前仍需检查导出文件。</p>
     <h3>数据什么时候更新？</h3><p>默认每 2 秒检查本机新增日志。模型响应和上下文采样由 Codex 写入后显示，生成途中可能暂时没有新记录。右上角是服务最近一次成功扫描时间。</p>
     <h3>累计消耗和上下文有什么区别？</h3><p>累计消耗按响应 ID 去重，每次只计该次输入与输出。缓存算在输入中，推理算在输出中。继承的父会话累计值不计入分支，Token 总量不能换算为账号实际扣费。</p>
     <p>占用率取最近一条有效 token_count 的 last_token_usage.total_tokens 除以 model_context_window。与客户端扣除保留区、预估新增工具内容后的读数可能不同。压缩或切换窗口后等新采样，旧版无字段时显示暂无采样。</p>
@@ -281,6 +360,13 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
     <div class="matrix"><div v-for="[key,name] in [['total','累计 Token'],['today','今日 Token'],['calls','模型响应'],['input','输入'],['cached','其中缓存'],['output','输出'],['reasoning','其中推理'],['compactions','压缩次数'],['used','上下文已用']]" :key="key"><small>{{name}}</small><b>{{fmt(quantity(target,key))}}</b></div></div>
     <div class="quick"><button @click="visit(3,selected)"><Network/>会话图谱</button><button @click="visit(4,selected)"><ListRestart/>恢复中心</button><button @click="visit(5,selected)"><ScanLine/>Token 透视</button></div>
     <p v-if="!hasUsage(target)" class="muted">暂无响应记录，无法统计用量。</p>
+    <details v-if="resumeCommand&&target.indexed&&target.kind!=='agent'&&target.kind!=='review'" class="resume3" ref="resumeBox">
+     <summary>在 Codex CLI 中继续会话</summary>
+     <p>使用「{{current.name}}」打开历史会话。先检查是否仍有任务运行，核对 CLI 中的账号和工作目录。此操作不会发送消息。仅支持当前 CLI 能识别的会话。</p>
+     <div class="tools"><button v-if="meta.interactive" class="border" :disabled="launching" @click="resume(true)">打开会话</button>
+     <button class="border" :disabled="launching" @click="resume(false)">复制{{meta.windows?' PowerShell ':''}}命令</button></div>
+     <code>{{resumeCommand}}</code><small role="status">{{resumeInfo}}</small>
+    </details>
     <div class="divider"><h4>上下文占用　{{pct(target)}}</h4><small>窗口 {{fmt(target.window)}}</small></div>
     <small>最近采样　{{stamp(target.measured)}}　 ·　剩余 {{remain(target)}}</small>
     <Plot v-if="samples.length" :data="samples.map(s=>s.used/s.win*100)" :labels="samples.map(s=>clock(s.ts))" :dark="dark" fixed aria-label="上下文占用走势"/>

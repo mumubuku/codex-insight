@@ -43,6 +43,8 @@ public class RolloutReader {
         public String cwd;
         public int chars, images, files;
         transient java.util.Set<String> names;
+        transient byte[] commandKey;
+        transient boolean readCommand;
         public boolean resume;
         public long ts = -1, input = -1, cached = -1, output = -1, reasoning = -1;
         public long window = -1, used = -1, duration = -1;
@@ -164,11 +166,13 @@ public class RolloutReader {
                         if (p.started_at_ms >= 0 && p.completed_at_ms >= p.started_at_ms)
                             event.duration = p.completed_at_ms - p.started_at_ms;
                         break;
+                    case "turn_started":
                     case "task_started":
                         event.type = "start";
                         event.id = p.turn_id;
                         event.window = p.model_context_window;
                         break;
+                    case "turn_complete":
                     case "task_complete":
                     case "turn_aborted":
                         event.type = "end";
@@ -178,6 +182,21 @@ public class RolloutReader {
                         event.category = p.error;
                         event.duration = p.duration_ms;
                         break;
+                    // Some imported event streams include explicit requests. The usual
+                    // Codex rollout does not persist them; silence never implies approval.
+                    case "exec_approval_request":
+                    case "request_permissions":
+                    case "apply_patch_approval_request":
+                        event.type = "waiting"; event.category = "approval"; break;
+                    case "request_user_input":
+                    case "elicitation_request":
+                        event.type = "waiting"; event.category = "input"; break;
+                    case "user_input_response":
+                    case "request_user_input_response":
+                    case "elicitation_abandoned":
+                    case "exec_approval_response":
+                    case "apply_patch_approval_response":
+                        event.type = "reply"; break;
                     default:
                         if (!RolloutSignals.legacy(event, p)) return null;
                         event.duration = p.duration_ms;
@@ -210,7 +229,6 @@ public class RolloutReader {
         @JsonAlias("threadSource") @JsonDeserialize(using=RolloutSignals.Scalar.class)
         public String thread_source;
         public String model, response_id, compaction_response_id;
-        @JsonDeserialize(using=RolloutSignals.Scalar.class) public String cwd;
         @JsonDeserialize(using=RolloutSignals.Origin.class) public RolloutSignals.Source source;
         @JsonDeserialize(using=RolloutSignals.ErrorCode.class) public String error;
         public long started_at_ms = -1, completed_at_ms = -1, duration_ms = -1, model_context_window = -1;

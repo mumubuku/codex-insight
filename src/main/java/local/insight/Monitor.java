@@ -46,7 +46,7 @@ class Monitor {
     private boolean catalogAvailable=false, dirty=true;
     private int ioErrors=-1, walkFailures;
     private volatile int found, scanned;
-    private volatile boolean ready;
+    private volatile boolean ready, closed;
     private volatile boolean healthy=true;
 
     Monitor(@Value("${insight.home}") String root, @Value("${insight.data}") String data,
@@ -96,7 +96,7 @@ class Monitor {
         try(DirectoryStream<Path> stream=Files.newDirectoryStream(home,"state_*.sqlite")){
             for(Path p:stream){
                 Matcher m=db.matcher(p.getFileName().toString());
-                if(m.matches() && Integer.parseInt(m.group(1))>highest){
+                    if(m.matches() && Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS) && Integer.parseInt(m.group(1))>highest){
                     state=p; highest=Integer.parseInt(m.group(1));
                 }
             }
@@ -136,11 +136,13 @@ class Monitor {
     }
     @Scheduled(fixedDelayString="${insight.interval}")
     synchronized void scan(){
+        if(closed)return;
         try {
             long now=System.currentTimeMillis();
             Map<String,Source> sources=discover();
+            Map<String,Source> previous=sourcesById;
             sourcesById=sources;
-            if(!Files.isDirectory(home.resolve("sessions")) && sources.isEmpty())throw new IOException();
+            if(!Files.isDirectory(home.resolve("sessions")) && !Files.isDirectory(home.resolve("archived_sessions")) && sources.isEmpty())throw new IOException();
             boolean isNew=sources.size()!=found;
             found=sources.size();
             if(isNew || now-catalogTime>12500) {readCatalog();catalogTime=now;}
@@ -151,6 +153,9 @@ class Monitor {
             for(Map.Entry<String,Source> entry:order){
                 String id=entry.getKey();
                 Source f=entry.getValue();
+                // Moving a log to or from the archive can preserve its name, size and mtime.
+                Source prior=previous.get(id);
+                if(prior==null || !prior.path.equals(f.path))dirty=true;
                 try {
                     dirty|=store.ingest(id,f.path,f.size,f.modified);
                 } catch(Exception e) {
@@ -168,6 +173,11 @@ class Monitor {
             if(dirty || failures!=ioErrors || lastHour!=now/3600000L){
                 Map<String,Object> next=store.snapshot(titles);
                 next.put("catalog",catalogAvailable);
+                for(Object row:(List<?>)next.get("sessions")){
+                    Map<?,?> item=(Map<?,?>)row;
+                    Source file=sources.get(item.get("id"));
+                    if(file!=null && file.path.startsWith(home.resolve("archived_sessions"))) markArchived(row);
+                }
                 next.put("unreadable",failures);
                 next.put("interval",interval);
                 next.put("revision",++revision);
@@ -202,6 +212,13 @@ class Monitor {
         page.put("instance",instance);
         page.put("epoch",v.getOrDefault("turnEpoch",0));
         return page;
+    }
+    @SuppressWarnings("unchecked")
+    private static void markArchived(Object row) { ((Map<String,Object>)row).put("archived",true); }
+    Map<String,Path> searchFiles(){
+        Map<String,Path> paths=new LinkedHashMap<>();
+        if(!closed && healthy)sourcesById.forEach((id,file)->paths.put(id,file.path));
+        return paths;
     }
     Set<String> changedFiles(String id,String turn) {
         Source source=sourcesById.get(id);
@@ -248,6 +265,8 @@ class Monitor {
         }
     }
     @PreDestroy synchronized void close() throws SQLException {
+        if(closed)return;
+        closed=true;
         synchronized(clients){
             sender.shutdownNow();
             clients.forEach((e,pending)->{if(!pending.get())e.complete();});

@@ -1,4 +1,5 @@
 import {ref,shallowRef, onMounted, onBeforeUnmount,watch} from 'vue'
+import {envUrl} from './profiles'
 export const fmt=n => n==null || n<0?'—':Number(n).toLocaleString('en-US')
 export const short=n => n==null||n<0?'—':n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':fmt(n)
 export const ratio=s=>s&&s.window>0&&s.used!=null&&s.used>=0?s.used/s.window*100:-1
@@ -18,7 +19,7 @@ async function json(url){
     return await res.json()
   } finally{clearTimeout(timeout)}
 }
-export function useMonitor(selected) {
+export function useMonitor(selected,profile) {
   const empty=()=>({sessions:[],packs:[],daily:[],hours:[]})
   const overview=shallowRef(empty()),status=shallowRef({})
   const detail=shallowRef(null),now=ref(Date.now()),online=ref(false),pending=ref(false),failed=ref(false)
@@ -40,18 +41,18 @@ export function useMonitor(selected) {
     failed.value=false
     if(!id)return
     try{
-      const r=await json('session/'+encodeURIComponent(id))
+      const r=await json(envUrl('session/'+encodeURIComponent(id),profile.value))
       if(generation===version&&id===selected.value) detail.value=r
     }catch{if(generation===version){failed.value=true;detail.value=null}}
   }
   watch(selected,()=>{detail.value=null;loadDetail()},{flush:'sync'})
   async function reload(force=false){
-    if(stopped)return
+    if(stopped||!profile.value)return
     if(pending.value){queued ||= force;return}
     pending.value=true
     const requestedEpoch=epoch
     try{
-      const v=await json('overview')
+      const v=await json(envUrl('overview',profile.value))
       if(stopped||requestedEpoch!==epoch)return
       acceptStatus(v.status)
       lastFetch=Date.now()
@@ -62,25 +63,25 @@ export function useMonitor(selected) {
         const cur=v.sessions.find(s=>s.id===selected.value)
         if(cur&&(force||failed.value||!prev||cur.calls!==prev.calls||cur.measured!==prev.measured||cur.compactions!==prev.compactions))loadDetail()
       }
-    }catch{online.value=false}
+    }catch{if(requestedEpoch===epoch)online.value=false}
     finally{
       pending.value=false
       if(queued){queued=false;reload(true)}
     }
   }
-  onMounted(()=>{
-    reload()
-    interval=setInterval(()=>{
-      now.value=Date.now()
-      if (pending.value)return
-      if (now.value-lastFetch>=30000) reload(true)
-      else if(!online.value||now.value-lastSeen>Math.max(6000,(overview.value.interval||2000)*3)) reload()
-    },2000)
+  function connect(id){
+    event?.close()
+    version++;epoch++
+    status.value={};overview.value=empty()
+    online.value=false;selected.value='';detail.value=null
+    lastFetch=0
+    reload(true)
     if(!window.EventSource)return
-    event=new EventSource('/api/events')
+    const source=event=new EventSource(envUrl('/api/events',id))
     let opened=false
-    event.onopen=()=>{if(opened)reload(true);opened=true}
+    event.onopen=()=>{if(event===source&&opened)reload(true);opened=true}
     event.addEventListener('scan',e=>{
+      if(event!==source)return
       let s
       try{s=JSON.parse(e.data)}catch{online.value=false;return}
       const previous=epoch
@@ -89,7 +90,17 @@ export function useMonitor(selected) {
       else if(s.ready&&(s.revision!==overview.value.revision||failed.value||!online.value))reload()
       else if(!s.ready)online.value=true
     })
-    event.onerror=()=>{online.value=false}
+    event.onerror=()=>{if(event===source)online.value=false}
+  }
+  watch(profile,connect,{flush:'sync'})
+  onMounted(()=>{
+    if(profile.value)connect(profile.value)
+    interval=setInterval(()=>{
+      now.value=Date.now()
+      if (pending.value)return
+      if (now.value-lastFetch>=30000) reload(true)
+      else if(!online.value||now.value-lastSeen>Math.max(6000,(overview.value.interval||2000)*3)) reload()
+    },2000)
   })
   onBeforeUnmount(()=>{stopped=true;version++;event?.close();clearInterval(interval)})
   return {overview, status,detail,now,online,pending,failed,reload,loadDetail}

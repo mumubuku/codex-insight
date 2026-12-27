@@ -32,6 +32,18 @@ if ($Stop) {
     exit 0
 }
 if (!$owner) {
+    # The Microsoft Store app also bundles the CLI, even on machines without a PATH entry.
+    if (!$env:INSIGHT_CODEX) {
+        $cli=Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cli) { $env:INSIGHT_CODEX=$cli.Source }
+        elseif (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+            $package=Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($package) {
+                $bundled=Join-Path $package.InstallLocation 'app\resources\codex.exe'
+                if (Test-Path -LiteralPath $bundled -PathType Leaf) { $env:INSIGHT_CODEX=$bundled }
+            }
+        }
+    }
     if (!(Test-Path -LiteralPath $jar)) { throw 'Source checkout. Run build.ps1 first or download the Windows runtime ZIP from GitHub Releases.' }
     $jdk=Get-ChildItem -Path "$env:ProgramFiles\Eclipse Adoptium\jdk-8*\bin\java.exe","$env:ProgramFiles\Java\jdk1.8*\bin\java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($env:INSIGHT_JAVA) { $java=$env:INSIGHT_JAVA }

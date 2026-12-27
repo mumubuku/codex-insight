@@ -1,0 +1,50 @@
+.shell3 .shellRow{display:flex;align-items:center;gap:clamp(18px,4vw,64px);min-height:66px;padding-top:7px}
+.shell3 .logo{display:flex;align-items:center;gap:5px}
+.shell3 .omni,.shell3 .envSelect{border:1px solid var(--rule);color:var(--sub);display:flex;align-items:center;gap:10px;background:var(--hover);line-height:1.4;height:35px;padding:0 11px;border-radius:10px;font-size:13px}
+.shell3 .envSelect{position:relative;padding:0 9px;margin-right:6px;background:var(--card);gap:7px}
+.envSelect select{width:auto;max-width:124px;min-width:46px;padding:7px 22px 7px 0;text-overflow:ellipsis}
+.envSelect svg:last-child{pointer-events:none;position:absolute;right:8px}
+.shell3 .omni{width:min(29vw,370px);justify-content:flex-start;color:var(--hint)}
+.shell3 .omni.chosen,.shell3 .omni:hover,.shell3 .envSelect:focus-within{border-color:var(--accent);color:var(--brand);background:var(--soft)}
+.omni kbd{margin-left:auto;padding:1px 5px;background:var(--card);font:11px/1.5 system-ui;border:1px solid var(--rule);border-radius:5px;white-space:nowrap}
+.shell3 .shellNav{justify-content:flex-start;gap:clamp(13px,2.35vw,44px);display:flex;align-items:stretch;height:49px;width:100%;padding:0}
+.shell3 .shellNav button{font-size:14px;gap:6px;padding:0 1px}
+.shell3 .shellNav button:last-child{margin-left:auto}
+.shellCount{color:var(--brand);background:var(--soft);font:650 11px/1.65 system-ui;border-radius:6px;min-width:19px;padding:0 4px}
+.msg3{margin-top:14px;margin-bottom:0!important}
+.resume3{padding:13px 15px;border:1px solid var(--rule);border-radius:10px;margin:14px 0;font-size:13px}
+.resume3 summary{cursor:pointer;color:var(--brand);font-weight:600}
+.resume3 p{margin:12px 0;color:var(--sub)}.resume3 .tools{flex-wrap:wrap}
+.resume3 code{display:block;max-height:80px;overflow:auto;overflow-wrap:anywhere;color:var(--sub);padding:8px;margin:8px 0;background:var(--hover);font:12px/1.5 Consolas,monospace}
+@media(max-width:1160px){
+ .shell3 .shellNav{justify-content:space-between;gap:10px}.shell3 .shellNav button{font-size:13px;gap:4px}
+ .shell3 .shellRow{gap:18px}.shell3 .shellNav button:last-child{margin-left:0}
+}
+@media(max-width:910px){
+ .shell3 .shellNav button svg{display:none}
+ .shell3 .omni kbd{display:none}.shell3 .omni{width:auto}.envSelect select{max-width:101px}
+}
+@media(max-width:790px){
+ .shell3 .shellRow{min-height:56px;gap:10px;padding-top:5px}
+ .shell3 .omni span,.shell3 .topTools .connection,.shell3 .topTools:before{display:none}
+ .shell3 .omni{order:3;padding:7px}
+ .shell3 .topTools{gap:3px}
+ .shell3 .shellNav{height:auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:5px 0 9px}
+ .shell3 .shellNav button{padding:6px 1px;border-radius:7px}
+ .shell3 .shellNav .on:after{display:none}.shell3 .shellNav .on{background:var(--soft)}
+}
+@media(max-width:565px){
+ .shell3 .shellRow{gap:5px;flex-wrap:wrap;padding:10px 0 3px}
+ .shell3 .logo{font-size:16px;gap:3px}.shell3 .logo img{width:26px;height:26px;margin-right:3px}
+ .shell3 .shellNav{grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 4px}
+ .shell3 .shellNav button{font-size:12px;padding:5px 0}
+ .shell3 .envSelect{padding:0 4px;gap:3px;height:30px;margin-right:0}
+ .shell3 .envSelect svg{display:none}
+ .envSelect select{font-size:12px;max-width:72px;padding:5px 0}
+ .shell3 .omni{padding:6px;height:30px}.shell3 .topTools .icon{width:25px;height:28px}
+ .shell3 .topTools .icon svg{width:16px;height:16px}
+}
+@media(max-width:362px){
+ .shell3 .logo{font-size:0;gap:0}.shell3 .logo img{width:29px;height:29px}
+ .shell3 .envSelect select{max-width:90px}.shell3 .shellRow{gap:10px}
+}

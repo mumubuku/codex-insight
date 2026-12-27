@@ -2,6 +2,8 @@ package local.insight;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
 import static local.insight.RolloutReader.Event;
@@ -13,7 +15,7 @@ import static local.insight.RolloutReader.Event;
 final class TurnIndex implements AutoCloseable {
     private static final ObjectMapper JSON=new ObjectMapper();
     static final int PAGE_SIZE=500;
-    private final PreparedStatement read, put, seen;
+    private final PreparedStatement read, put, seen, action, dropLegacy;
     private final InsightStore.State state;
     private final Map<String,Entry> pending=new LinkedHashMap<>();
 
@@ -21,14 +23,22 @@ final class TurnIndex implements AutoCloseable {
         // A new sequence number on each replacement makes incremental reads independent
         // of clock skew, old timestamps, and the order in which archives were discovered.
         st.execute("CREATE TABLE IF NOT EXISTS turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,"+
-                "sid TEXT NOT NULL,tkey TEXT NOT NULL,body TEXT NOT NULL,UNIQUE(sid,tkey))");
+                "sid TEXT NOT NULL,tkey TEXT NOT NULL,body TEXT NOT NULL,started INTEGER,ended INTEGER,"+
+                "status TEXT,category TEXT,UNIQUE(sid,tkey))");
+        st.execute("CREATE INDEX IF NOT EXISTS turns_by_time ON turns(sid,started DESC,seq DESC)");
+        st.execute("CREATE INDEX IF NOT EXISTS turns_failed ON turns(ended) WHERE status='failed'");
         st.execute("CREATE TABLE IF NOT EXISTS items(sid TEXT,kind TEXT,id TEXT,PRIMARY KEY(sid,kind,id)) WITHOUT ROWID");
+        st.execute("CREATE TABLE IF NOT EXISTS actions(sid TEXT,tkey TEXT,ts INTEGER,kind TEXT,outcome TEXT,signature BLOB,reading INTEGER)");
+        st.execute("CREATE INDEX IF NOT EXISTS actions_by_time ON actions(ts)");
+        st.execute("CREATE INDEX IF NOT EXISTS actions_by_turn ON actions(sid,tkey,kind)");
     }
     TurnIndex(Connection db, InsightStore.State state) throws SQLException {
         this.state=state;
         read=db.prepareStatement("SELECT body FROM turns WHERE sid=? AND tkey=?");
-        put=db.prepareStatement("INSERT OR REPLACE INTO turns(sid,tkey,body) VALUES(?,?,?)");
+        put=db.prepareStatement("INSERT OR REPLACE INTO turns(sid,tkey,body,started,ended,status,category) VALUES(?,?,?,?,?,?,?)");
         seen=db.prepareStatement("INSERT OR IGNORE INTO items VALUES(?,?,?)");
+        action=db.prepareStatement("INSERT INTO actions VALUES(?,?,?,?,?,?,?)");
+        dropLegacy=db.prepareStatement("DELETE FROM actions WHERE sid=? AND tkey=? AND kind=?");
     }
     public static class Activity {
         public String kind,status;
@@ -37,6 +47,8 @@ final class TurnIndex implements AutoCloseable {
     }
     public static class View {
         public String sid,key,status="unknown",category;
+        public String waiting;
+        public long waitingAt=-1;
         public boolean inferred,resume;
         public long ts=-1,last=-1,duration=-1,firstAt=-1,lastAt=-1;
         public long input,cached,output,reasoning,firstInput=-1,firstCached=-1,secondInput=-1,secondCached=-1;
@@ -57,6 +69,7 @@ final class TurnIndex implements AutoCloseable {
     }
     public static class Entry {
         public View turn=new View();
+        public long ended=-1;
         public Map<String,Channel> channels=new HashMap<>();
     }
     private Entry load(String key) throws SQLException {
@@ -111,10 +124,20 @@ final class TurnIndex implements AutoCloseable {
         View r=e.turn;
         if(r.ts<0 || ev.ts<r.ts)r.ts=ev.ts;
         r.last=Math.max(ev.ts,r.last);
+        if(r.waiting!=null && ev.ts>=r.waitingAt && !"context".equals(type) && !"reset".equals(type)){
+            r.waiting=null;r.waitingAt=-1;
+        }
         switch(type) {
             case "start":
-                r.ts=ev.ts; r.status="running"; r.window=ev.window; break;
+                r.ts=ev.ts; r.status="running"; r.window=ev.window;
+                e.ended=-1; r.category=null;break;
+            case "waiting":
+                if(e.ended<0 && ev.ts>=r.last){
+                    r.status="running";r.waiting=ev.category;r.waitingAt=ev.ts;
+                }
+                break;
             case "end":
+                e.ended=ev.ts;r.waiting=null;r.waitingAt=-1;
                 r.status=ev.status==null?"unknown":ev.status;
                 r.category=ev.category;r.duration=ev.duration;
                 if(key.equals(state.activeTurn)){
@@ -141,6 +164,7 @@ final class TurnIndex implements AutoCloseable {
     private String resolveTurn(Event ev,String type) {
         String key=ev.turn==null||ev.turn.isEmpty()?null:ev.turn;
         boolean start="start".equals(type), message="message".equals(type);
+        if("reply".equals(type) && state.activeTurn==null) return null;
         if(!start && key==null && state.activeTurn==null &&
                 ("context".equals(type)||"reset".equals(type)||"end".equals(type)))return null;
         // Older writers may omit the turn id on start, then include it on items.
@@ -159,12 +183,16 @@ final class TurnIndex implements AutoCloseable {
         if(message&&state.looseMessage==null)state.looseMessage=ev.type;
         return key;
     }
-    private static void addItem(Entry e,String type,boolean legacy,Event ev) {
+    private void addItem(Entry e,String type,boolean legacy,Event ev) throws SQLException {
         View r=e.turn;
         Channel c=e.channels.get(type);
         if(c!=null && !c.legacy && legacy)return;
         // Some writers emit both legacy and structured events, even across file appends.
         if(c==null||c.legacy!=legacy){
+            if(c!=null && !"message".equals(type)){
+                dropLegacy.setString(1,r.sid); dropLegacy.setString(2,r.key);
+                dropLegacy.setString(3,type); dropLegacy.executeUpdate();
+            }
             c=new Channel(); c.legacy=legacy;
             e.channels.put(type,c);
             if("message".equals(type)){
@@ -184,6 +212,17 @@ final class TurnIndex implements AutoCloseable {
         Activity a=new Activity();
         a.kind="command".equals(type) && ev.category!=null && !"other".equals(ev.category)?ev.category:type;
         a.ts=ev.ts;a.status=ev.status==null?"unknown":ev.status;a.files=ev.files;
+        action.setString(1,r.sid); action.setString(2,r.key); action.setLong(3,a.ts);
+        action.setString(4,type); action.setString(5,a.status);
+        byte[] key=null;
+        if("command".equals(type)&&ev.commandKey!=null){
+            // Only compare operations inside one session. The digest never leaves the local index.
+            MessageDigest digest=RolloutSignals.sha256();
+            digest.update(r.sid.getBytes(StandardCharsets.UTF_8));
+            key=digest.digest(ev.commandKey);
+        }
+        action.setBytes(6,key);
+        action.setInt(7,ev.readCommand?1:0); action.executeUpdate();
         c.events.add(a);
         if(c.events.size()>8)c.events.remove(0);
         c.files+=a.files;
@@ -220,11 +259,13 @@ final class TurnIndex implements AutoCloseable {
             put.setString(1,state.id);put.setString(2,e.turn.key);
             try{put.setString(3,JSON.writeValueAsString(e));}
             catch(IOException ex){throw new SQLException("Cannot save turn");}
+            put.setLong(4,e.turn.ts);put.setLong(5,e.ended);
+            put.setString(6,e.turn.status);put.setString(7,e.turn.category);
             put.executeUpdate();
         }
         pending.clear();
     }
-    private static Entry decode(String encoded) throws SQLException {
+    static Entry decode(String encoded) throws SQLException {
         try{return JSON.readValue(encoded,Entry.class);}
         catch(IOException ex){throw new SQLException("Cannot read turn");}
     }
@@ -245,6 +286,10 @@ final class TurnIndex implements AutoCloseable {
         return page;
     }
     @Override public void close() throws SQLException {
-        try{read.close();}finally{try{put.close();}finally{seen.close();}}
+        try{read.close();}finally{
+            try{put.close();}finally{
+                try{seen.close();}finally{try{action.close();}finally{dropLegacy.close();}}
+            }
+        }
     }
 }

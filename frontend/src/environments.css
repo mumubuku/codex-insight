@@ -1,0 +1,35 @@
+.env3 .heading{gap:16px;flex-wrap:wrap}.heading p,.env3 aside p,.envDialog p{font-size:13px;color:var(--sub);margin-top:5px}
+.env3 .envLayout{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,29%);gap:20px;align-items:start}
+.envCard,aside,.envDialog{padding:23px}.envCard{margin-bottom:15px}.envCard.selected{border-color:color-mix(in srgb,var(--brand) 38%,var(--rule))}
+.envHead,.envTitle,.envBottom,.envFooter,.envActions,.success,aside h2{display:flex;align-items:center;gap:12px}
+.envLogo{display:grid;place-items:center;width:43px;height:43px;flex:none;border-radius:12px;color:var(--brand);background:var(--soft)}
+.identity{flex:1;min-width:0}.envTitle{gap:8px;flex-wrap:wrap}.envTitle h2{overflow-wrap:anywhere}
+.envTitle span{background:var(--soft);color:var(--brand);font-size:11px;font-weight:600;padding:1px 7px;border-radius:5px}
+.envPath{font:12px/1.6 Consolas,monospace;color:var(--sub);margin-top:5px;overflow-wrap:anywhere}
+.envMetrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:20px 0;padding:13px 16px;background:var(--hover);border-radius:11px}
+.envMetrics b{display:block;font-size:19px;font-weight:630;margin-top:3px}
+.envNote{color:var(--sub);font-size:13px;margin-bottom:16px}
+.envBottom{flex-wrap:wrap;gap:10px 18px}.envBottom span{color:var(--green);display:flex;align-items:center;gap:8px;font-size:13px}
+.envBottom span.warning{color:#d37b27}.envBottom i{width:7px;height:7px;border-radius:50%;background:currentColor}.envBottom .ghost{margin-left:auto}
+.env3 button:not(.icon){padding:8px 13px;border-radius:9px;font-size:13px;font-weight:560;white-space:nowrap}
+.env3 button svg,.success svg{width:16px;height:16px}.env3 button:disabled{opacity:.45;cursor:not-allowed}
+.env3 .solid{background:#6846dc;color:white;border:1px solid transparent}.env3 .solid:hover{background:#5734bf}
+.env3 .ghost{border:1px solid var(--rule);color:var(--sub);background:var(--card)}
+.env3 .ghost:hover,.env3 .link:hover{background:var(--soft);color:var(--brand)}.env3 button.link{color:var(--brand);padding:8px 3px}
+aside h2 svg{color:var(--brand);width:21px}ol{padding:0;list-style:none;counter-reset:num}
+li{display:block;position:relative;padding:0 0 23px 35px}li:first-child{margin-top:23px}li:last-child{padding-bottom:6px}
+li:before{counter-increment:num;content:counter(num);position:absolute;left:0;border-radius:8px;background:var(--soft);color:var(--brand);font-weight:700;font-size:13px;width:24px;line-height:24px;text-align:center}
+.cliInfo{display:flex;gap:12px;border-top:1px solid var(--rule);padding-top:18px;margin-top:20px}.cliInfo svg{width:18px;color:var(--sub)}
+.envOverlay{align-items:center;justify-content:center;z-index:50;padding:12px}
+.envDialog{width:min(500px,100%);max-height:90vh;overflow:auto;overflow-wrap:anywhere;box-shadow:0 25px 90px #0b0b2c25}
+.envDialog label{display:block;margin:18px 0 10px;font-weight:560;font-size:13px}
+.envDialog input,.envDialog code{display:block;margin-top:7px;border:1px solid var(--rule);background:var(--hover);padding:11px 12px;border-radius:8px;width:100%;font-weight:400}
+.envDialog code{white-space:pre-wrap;font-size:12px;max-height:128px;overflow:auto;word-break:break-all}
+.envDialog details,.envDialog p{margin-top:14px}.envDialog summary{color:var(--brand);cursor:pointer;font-size:13px}
+.envActions{margin:20px 0 12px;background:var(--hover);padding:4px;gap:2px;border-radius:10px}
+.envActions button{flex:1;color:var(--sub)}.envActions .active{background:var(--card);box-shadow:0 1px 4px #22213f13;color:var(--brand)}
+.envFooter{justify-content:flex-end;margin-top:22px}.envDialog .error{color:#d65a53}
+.env3 .success{background:color-mix(in srgb,var(--green) 10%,transparent);color:var(--green);padding:11px 14px;border-radius:10px;margin-bottom:16px}
+.env3 .success button{padding:2px;margin-left:auto}
+@media(max-width:900px){.env3 .envLayout{grid-template-columns:minmax(0,1fr);gap:4px}}
+@media(max-width:610px){.envCard,aside,.envDialog{padding:15px}.envMetrics{grid-template-columns:1fr 1fr;gap:12px}.envHead{gap:7px}.envLogo{display:none}.envTitle small{display:none}.envBottom{gap:8px}.envBottom span{width:100%}.envBottom .ghost{margin-left:0}.env3 button:not(.icon){padding:8px}.envActions{flex-wrap:wrap}.env3 .heading .tools{gap:6px}}

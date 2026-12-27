@@ -2,7 +2,8 @@ import {ref,shallowRef,watch,onBeforeUnmount} from 'vue'
 
 // Only the analysis screens request turn summaries. Append-only sequence numbers let a
 // changed turn replace itself without re-downloading the rest of the user's history.
-export function useTurns(overview,enabled){
+import {envUrl} from './profiles'
+export function useTurns(overview,enabled,profile){
   const turns=shallowRef([]), ready=ref(false), pending=ref(false), error=ref(false)
   let records=new Map(), seq=0, controller, scope, queued=false, stopped=false
   function clear(){
@@ -27,7 +28,7 @@ export function useTurns(overview,enabled){
       while(after<until){
         const timeout=setTimeout(()=>abort.abort(),18000)
         try{
-          const res=await fetch('/api/turns?after='+after+'&until='+until,{signal:abort.signal,cache:'no-store'})
+          const res=await fetch(envUrl('/api/turns?after='+after+'&until='+until,profile.value),{signal:abort.signal,cache:'no-store'})
           if(!res.ok)throw Error()
           const page=await res.json()
           if(src!==scope||stopped)return

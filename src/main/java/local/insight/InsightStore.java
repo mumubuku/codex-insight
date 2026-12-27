@@ -28,6 +28,7 @@ final class InsightStore implements AutoCloseable {
     private final Connection db;
     private final FileChannel lock;
     private final RolloutReader reader = new RolloutReader();
+    private final PulseIndex pulseIndex = new PulseIndex();
     private final Map<String,State> states=new HashMap<>();
     private long turnEpoch;
 
@@ -39,8 +40,8 @@ final class InsightStore implements AutoCloseable {
             lock.close();
             throw new IOException("Another Codex Insight instance owns this index");
         }
-        // A downgrade can still open the previous database without seeing the v2 checkpoints.
-        url="jdbc:sqlite:"+parent.resolve("insight-v2.db").toAbsolutePath();
+        // Rebuild from the original log, leaving all previous checkpoints untouched.
+        url="jdbc:sqlite:"+parent.resolve("insight-v3.db").toAbsolutePath();
         db=DriverManager.getConnection(url);
         try(Statement st=db.createStatement()) {
             st.execute("PRAGMA journal_mode=WAL");
@@ -53,6 +54,7 @@ final class InsightStore implements AutoCloseable {
             st.execute("CREATE TABLE IF NOT EXISTS sample(sid TEXT,ts INTEGER,used INTEGER,win INTEGER)");
             st.execute("CREATE INDEX IF NOT EXISTS sample_session ON sample(sid,ts)");
             st.execute("CREATE TABLE IF NOT EXISTS pack(sid TEXT,eid TEXT,ts INTEGER,duration INTEGER,PRIMARY KEY(sid,eid))");
+            st.execute("CREATE INDEX IF NOT EXISTS pack_by_time ON pack(ts)");
             TurnIndex.init(st);
             try(ResultSet rs=st.executeQuery("SELECT checkpoint FROM cursor")){
                 while(rs.next()) {
@@ -161,7 +163,7 @@ final class InsightStore implements AutoCloseable {
         return st.executeUpdate();
     }
     private void clear(String id) throws SQLException {
-        for(String table:Arrays.asList("usage","sample","pack","cursor","turns","items")){
+        for(String table:Arrays.asList("usage","sample","pack","cursor","turns","items","actions")){
             try(PreparedStatement ps=db.prepareStatement("DELETE FROM "+table+" WHERE sid=?")){bind(ps,id);}
         }
     }
@@ -247,6 +249,15 @@ final class InsightStore implements AutoCloseable {
     Map<String,Object> turns(long after,long until) throws SQLException {
         try(Connection conn=DriverManager.getConnection(url)){
             return TurnIndex.page(conn,after,until);
+        }
+    }
+    synchronized List<Map<String,Object>> pulse(int minutes,long now) throws SQLException {
+        // A committed WAL snapshot never races the importer's write transaction.
+        try(Connection conn=DriverManager.getConnection(url)){
+            conn.setAutoCommit(false);
+            List<Map<String,Object>> data=pulseIndex.read(conn,minutes,now);
+            conn.commit();
+            return data;
         }
     }
     Map<String,Object> history(String id) throws SQLException {

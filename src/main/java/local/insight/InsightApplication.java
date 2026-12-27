@@ -16,6 +16,7 @@ import java.net.UnknownHostException;
 @SpringBootApplication
 @EnableScheduling
 public class InsightApplication {
+    static final String CLIENT_TOKEN=java.util.UUID.randomUUID().toString();
     public static void main(String[] args) {
         SpringApplication.run(InsightApplication.class, args);
     }
@@ -41,6 +42,13 @@ public class InsightApplication {
                     throws ServletException, IOException {
                 if (!allowRequest(req.getRemoteAddr(), req.getServerName(), req.getRequestURI(),
                         req.getHeader("Sec-Fetch-Site"))) {
+                    res.sendError(403);
+                    return;
+                }
+                String origin=req.getHeader("Origin");
+                if(!"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod()) &&
+                        (!"POST".equals(req.getMethod()) || !CLIENT_TOKEN.equals(req.getHeader("X-Insight-Token")) ||
+                         origin!=null && !origin.equalsIgnoreCase("http://"+req.getHeader("Host")))){
                     res.sendError(403);
                     return;
                 }

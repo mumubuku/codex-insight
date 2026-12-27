@@ -70,7 +70,34 @@ try {
     if (($page | ConvertTo-Json -Depth 12) -match 'SECRET_CONTENT|demo.java|Please continue') {throw 'Turn API leaked source content'}
     $files=Invoke-RestMethod "$url/api/session/$sid/changes?turn=t1"
     if($files.Count -ne 1 -or $files[0] -ne 'demo.java'){throw 'Unexpected file preview'}
-    Write-Output 'PASS: bundled UI, import, append, deduplication, context reset, details, turn delta, error classification and private file preview'
+    $registry=Invoke-RestMethod "$url/api/profiles"
+    $headers=@{'X-Insight-Token'=$registry.token}
+    function Send-InsightTestRequest([string]$endpoint,[hashtable]$data) {
+        $body=$utf8.GetBytes(($data | ConvertTo-Json -Compress))
+        Invoke-RestMethod "$url/api/$endpoint" -Headers $headers -Method Post -ContentType 'application/json;charset=UTF-8' -Body $body
+    }
+    $report=Invoke-RestMethod "$url/api/desk?minutes=5"
+    if($report.profiles[0].pulse[0].fresh -ne 900 -or $report.profiles[0].pulse[0].calls -ne 2){throw 'Unexpected recent usage'}
+    $p=Send-InsightTestRequest 'search' @{query='please continue';kind='user';profile=$registry.profiles[0].id}
+    for ($i=0; $i -lt 40 -and !$p.done; $i++) {
+        Start-Sleep -Milliseconds 150
+        $p=Send-InsightTestRequest 'search/page' @{job=$p.job;offset=0}
+    }
+    if(!$p.done -or $p.count -ne 1 -or $p.hits[0].turn -ne 't1' -or $p.hits[0].excerpt){throw 'Unexpected history search result'}
+    Send-InsightTestRequest 'search/cancel' @{job=$p.job} | Out-Null
+    $other=Join-Path $root 'another home'
+    $logs=New-Item -ItemType Directory -Path (Join-Path $other 'sessions') -Force
+    Copy-Item -LiteralPath $rollout -Destination $logs.FullName
+    $extra=Send-InsightTestRequest 'profiles' @{action='attach';name='Example';home=$other}
+    for ($i=0;$i -lt 40;$i++) {
+        $more=Invoke-RestMethod "$url/api/overview?profile=$($extra.id)"
+        if($more.status.ready){break}
+        Start-Sleep -Milliseconds 150
+    }
+    if($more.sessions[0].total -ne 2000 -or $more.status.instance -eq $before.status.instance){throw 'Profile isolation failed'}
+    Send-InsightTestRequest 'profiles' @{action='remove';id=$extra.id} | Out-Null
+    if(!(Test-Path -LiteralPath (Join-Path $logs.FullName "rollout-$sid.jsonl"))){throw 'Disconnect removed source files'}
+    Write-Output 'PASS: bundled UI, ingestion, deduplication, context resets, turn delta, private file preview, rolling usage, search and multiple profiles'
 } finally {
     if ($process -and !$process.HasExited) {
         $process.Kill()

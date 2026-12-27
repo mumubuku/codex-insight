@@ -5,7 +5,8 @@ import {fmt,short,stamp} from './useMonitor'
 import AnalysisScope from './AnalysisScope.vue'
 import {defaultScope,selectTurns,isMachine,label} from './turnInsights'
 import {errors,kinds,topic,state,recoveryRows,advice,handoff} from './recovery'
-const props=defineProps({sessions:Array,turns:Array,hidden:Boolean,focusId:String,dark:Boolean})
+import {envUrl} from './profiles'
+const props=defineProps({sessions:Array,turns:Array,hidden:Boolean,focusId:String,dark:Boolean,focusTurn:String,profile:String})
 const emit=defineEmits(['open','branch','lab'])
 const scope=ref(defaultScope()),now=ref(Date.now()),keyword=ref(''),focus=ref(''),group=ref('issues'),reason=ref(''),page=ref(0),choice=ref('')
 const copied=ref(false),promptBox=ref(null)
@@ -21,7 +22,7 @@ async function showFiles(){
   const t=current.value.row,task=request=new AbortController()
   loadingFiles.value=true
   try{
-    const res=await fetch('/api/session/'+encodeURIComponent(t.sid)+'/changes?turn='+encodeURIComponent(t.key),{signal:task.signal,cache:'no-store'})
+    const res=await fetch(envUrl('/api/session/'+encodeURIComponent(t.sid)+'/changes?turn='+encodeURIComponent(t.key),props.profile),{signal:task.signal,cache:'no-store'})
     if(!res.ok)throw Error()
     const list=await res.json()
     if(task===request&&!props.hidden)names.value=list
@@ -74,8 +75,11 @@ function jump(t){
 }
 watch([group,reason,keyword,scope,focus],()=>{page.value=0;choice.value=''}, {deep:true,flush:'sync'})
 watch(()=>props.hidden,()=>{keyword.value='';copied.value=false})
-watch(()=>props.focusId,id=>{
- if(id){reset();focus.value=id;scope.value.includeAgents=isMachine(session.value||{})}
+watch(()=>[props.focusId,props.focusTurn],([id,turn])=>{
+ if(id){
+   reset();focus.value=id;scope.value.includeAgents=isMachine(session.value||{})
+   if(turn)jump({sid:id,key:turn})
+ }
 },{immediate:true})
 watch(filtered,items=>{
  const pos=items.findIndex(x=>x.key===choice.value)

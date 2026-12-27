@@ -86,6 +86,28 @@ class MonitorTest {
         }
     }
 
+    @Test void movingUnchangedLogUpdatesArchiveStatusWithoutCatalog() throws Exception {
+        Monitor m = monitor();
+        try {
+            String id = UUID.randomUUID().toString();
+            addLog(id);
+            Path current = temp.resolve("sessions").resolve(id + ".jsonl");
+            Path archive = Files.createDirectories(temp.resolve("archived_sessions")).resolve(current.getFileName());
+            m.scan();
+            assertFalse(Boolean.TRUE.equals(find(m, id).get("archived")));
+            Files.move(current, archive);
+            m.scan();
+            assertEquals(true, find(m, id).get("archived"));
+            assertEquals(archive, m.searchFiles().get(id));
+            Files.move(archive, current);
+            m.scan();
+            assertFalse(Boolean.TRUE.equals(find(m, id).get("archived")));
+            assertEquals(current, m.searchFiles().get(id));
+        } finally {
+            m.close();
+        }
+    }
+
     @Test void restartChangesInstanceEvenWhenRevisionMatches() throws Exception {
         Monitor first = monitor();
         Object instance;

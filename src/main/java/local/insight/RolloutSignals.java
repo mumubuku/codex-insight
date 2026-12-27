@@ -9,6 +9,9 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import local.insight.RolloutReader.Event;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,7 +31,9 @@ final class RolloutSignals {
         @JsonDeserialize(using=Scalar.class) public String status;
         @JsonAlias("exitCode") @JsonDeserialize(using=Scalar.class) public String exit_code;
         @JsonDeserialize(using=Scalar.class) public String success;
-        @JsonDeserialize(using=Command.class) public String command;
+        @JsonDeserialize(using=Scalar.class) public String cwd;
+        @JsonDeserialize(using=Command.class) public CommandInfo command;
+        @JsonAlias("parsedCmd") @JsonDeserialize(using=Reads.class) public boolean parsed_cmd;
         @JsonDeserialize(using=Changes.class) public Changes changes;
         @JsonDeserialize(using=Body.class) public Message message;
         @JsonDeserialize(using=Count.class) public int images;
@@ -78,7 +83,15 @@ final class RolloutSignals {
             e.files = a.changes.count;
             e.names = a.changes.names;
         }
-        e.category = first(a.command, "other");
+        e.category = a.command==null ? "other" : a.command.category;
+        if (a.command!=null && a.command.signature!=null) {
+            // The process working directory distinguishes identical argv in different projects.
+            MessageDigest digest = sha256();
+            digest.update(a.command.signature);
+            if(a.cwd!=null) digest.update(a.cwd.getBytes(StandardCharsets.UTF_8));
+            e.commandKey=digest.digest();
+            e.readCommand=a.command.read || a.parsed_cmd;
+        }
         String status = norm(a.status);
         boolean exitKnown = a.exit_code != null && a.exit_code.matches("-?\\d+");
         if ("failed".equals(status) || "error".equals(status) || "declined".equals(status)
@@ -312,37 +325,88 @@ final class RolloutSignals {
         }
     }
 
+    static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+    }
+    static final class CommandInfo {
+        String category = "other";
+        byte[] signature;
+        boolean read;
+    }
+    /** Accept the client's own read classification only for entirely read-only sequences. */
+    static final class Reads extends JsonDeserializer<Boolean> {
+        @Override public Boolean deserialize(JsonParser p,DeserializationContext context) throws IOException {
+            if(!p.isExpectedStartArrayToken()){p.skipChildren();return false;}
+            boolean any=false,all=true;
+            while(p.nextToken()!=JsonToken.END_ARRAY){
+                if(!p.isExpectedStartObjectToken()){p.skipChildren();all=false;continue;}
+                boolean read=false;
+                while(p.nextToken()==JsonToken.FIELD_NAME){
+                    String field=p.currentName();
+                    p.nextToken();
+                    if("type".equals(field))read="read".equals(norm(scalar(p)));
+                    else p.skipChildren();
+                }
+                any=true;all&=read;
+            }
+            return any&&all;
+        }
+    }
+
     /**
      * Recognize a small allowlist of tool invocations, not words anywhere in a
      * command line. In particular, Test-Path, a file named "deploy", and echoing
      * "mvn test" are not evidence of a test or a deployment. This is deliberately
      * conservative; shell aliases, variable expansion and script bodies are not run.
      */
-    static final class Command extends JsonDeserializer<String> {
+    static final class Command extends JsonDeserializer<CommandInfo> {
         private static final Pattern WORD = Pattern.compile("\"[^\"]*\"|'[^']*'|\\S+");
         private static final Pattern SHELL = Pattern.compile(
                 "(?i)^(?:.*[/\\\\])?(?:powershell|pwsh|cmd|sh|bash|zsh)(?:\\.exe)?$");
         private static final Pattern WRAPPER = Pattern.compile("(?i)^(?:-command|-c|-lc|/c)$");
         private static final Pattern SUFFIX = Pattern.compile("\\.(?:cmd|exe|bat|ps1)$");
 
-        @Override public String deserialize(JsonParser p, DeserializationContext context) throws IOException {
-            if (!p.isExpectedStartArrayToken()) return script(scalar(p));
+        private static final Pattern READ = Pattern.compile(
+                "(?i)^\\s*(?:[^\\s;|&<>]+[/\\\\])?(?:cat|head|tail|type|get-content|gc|more)(?:\\.exe)?\\s+[^;|&<>\\r\\n]+$");
+
+        @Override public CommandInfo deserialize(JsonParser p, DeserializationContext context) throws IOException {
+            CommandInfo result=new CommandInfo();
+            MessageDigest digest=sha256();
+            if (!p.isExpectedStartArrayToken()) {
+                String raw=scalar(p);
+                result.category=script(raw);
+                if (raw!=null && !raw.trim().isEmpty()) {
+                    result.signature=digest.digest(raw.getBytes(StandardCharsets.UTF_8));
+                    result.read=READ.matcher(raw).matches();
+                }
+                return result;
+            }
             StringBuilder direct = new StringBuilder();
             boolean shell = false, nextIsScript = false;
             String category = null;
+            boolean complete = true;
+            digest.update((byte)0);
             while (p.nextToken() != JsonToken.END_ARRAY) {
-                if (category != null || direct.length() > 8192) {
-                    p.skipChildren();
-                    continue;
-                }
                 String arg = scalar(p);
-                if (arg == null || arg.isEmpty()) continue;
-                if (nextIsScript) category = script(arg);
+                // Delimit arguments, including empty values. Never compare just the
+                // truncated prefix used by the coarse category classifier.
+                if (arg == null || arg.indexOf(0)>=0) { complete=false;continue; }
+                digest.update(arg.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte)0);
+                if (arg.isEmpty() || category!=null || direct.length()>8192) continue;
+                if (nextIsScript) {
+                    category = script(arg);
+                    result.read=READ.matcher(arg).matches();
+                }
                 else if (direct.length() == 0) shell = SHELL.matcher(arg).matches();
                 else if (shell && WRAPPER.matcher(arg).matches()) nextIsScript = true;
                 direct.append(arg, 0, Math.min(8192, arg.length())).append(' ');
             }
-            return category == null ? invocation(direct.toString()) : category;
+            if (complete && direct.length()>0) result.signature=digest.digest();
+            result.category=category==null ? invocation(direct.toString()) : category;
+            if (category==null) result.read=READ.matcher(direct).matches();
+            return result;
         }
 
         private static String script(String s) {
