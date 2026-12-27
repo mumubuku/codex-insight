@@ -1,5 +1,11 @@
 <script setup>
-import {ref,computed,watch,onMounted,onBeforeUnmount} from 'vue'
+import {ref,computed,watch,onMounted,onBeforeUnmount,defineAsyncComponent} from 'vue'
+import {Network, ListRestart, ScanLine, Fingerprint} from 'lucide-vue-next'
+import {useTurns} from './useTurns'
+const BranchMap=defineAsyncComponent(()=>import('./BranchMap.vue'))
+const Recovery=defineAsyncComponent(()=>import('./Recovery.vue'))
+const TokenLab=defineAsyncComponent(()=>import('./TokenLab.vue'))
+const Portrait=defineAsyncComponent(()=>import('./Portrait.vue'))
 import {ElPagination} from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import {Activity, ArrowDownUp, ArrowLeft, ArrowUpRight, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Copy, Check, Database, Eye, EyeOff, FolderOpen, GitFork, History, Layers, ListFilter, MessageSquare, Moon, PanelsTopLeft, Pin, RefreshCw, Search, Sun, X, Zap, Cpu, Clock3, CircleAlert, SlidersHorizontal, Download, Gauge} from 'lucide-vue-next'
@@ -7,7 +13,15 @@ import Plot from './Plot.vue'
 import {useMonitor,fmt,short,ratio,cls,percent,date,clock,ago,stamp,sum} from './useMonitor'
 const selected=ref(''), section=ref(0), search=ref(''), filter=ref('all'), directory=ref(''), sort=ref('updated'), page=ref(1)
 const {overview:o,status,detail,now,online,pending,failed,reload,loadDetail}=useMonitor(selected)
-const tabs=[['会话监控',PanelsTopLeft],['用量分析',ChartNoAxesCombined],['压缩记录',Layers]]
+const tabs=[['会话监控',PanelsTopLeft],['用量分析',ChartNoAxesCombined],['压缩记录',Layers],['会话图谱',Network],['恢复中心',ListRestart],['Token 透视',ScanLine],['开发者画像',Fingerprint]]
+const navOrder=[0,1,5,3,4,6,2]
+const focusId=ref('')
+const {turns,ready:turnsReady,error:turnError,pending:turnPending,refresh:refreshTurns}=useTurns(o,computed(()=>section.value>=4))
+function visit(tab,id=''){
+  panel.value='';focusId.value=id;section.value=tab
+  window.scrollTo(0,0)
+}
+function inspect(id){if(sessionMap.value.has(id)){selected.value=id;panel.value='detail'}}
 function preference(key,fallback){
   try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}
 }
@@ -28,7 +42,7 @@ watch(selected,()=>{copied.value=false})
 const ready=computed(()=>!!o.value.status?.ready)
 const hasUsage=s=>s?.calls>0
 const canMeasure=computed(()=>ready.value&&o.value.daily.length>0)
-const quantity=(s,k)=>k==='used'||(k==='compactions'?s.indexed!==false:hasUsage(s))?s[k]:null
+const quantity=(s,k)=>k==='cached'&&s.cacheUnknown?null:k==='used'||(k==='compactions'?s.indexed!==false:hasUsage(s))?s[k]:null
 const all=computed(()=>o.value.sessions), target=computed(()=>all.value.find(r=>r.id===selected.value))
 const today=computed(()=>o.value.daily.find(d=>d.day===date(now.value))||{input:0,cached:0,output:0,total:0,calls:0})
 const active=r=>now.value-r.updated<300000
@@ -47,7 +61,7 @@ const dirMap=computed(()=>{
   for(const [id,v] of dirs) if(hidden.value||names.get(v)>1)dirs.set(id,(hidden.value?'目录':v)+' · '+id.slice(0,5))
   return [...dirs].sort((a,b)=>a[1].localeCompare(b[1],'zh'))
 })
-const project=s=>hidden.value?'本地工作区':s.project||'无工作目录'
+const project=s=>hidden.value?'本地工作区':s.project||(s.directory?'本地目录 · '+s.directory.slice(0,5):'无工作目录')
 const pool=computed(()=>all.value.filter(r=>(!directory.value||directory.value===r.directory)&&
   [label(r),r.model,r.id,hidden.value?'':r.project].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const choices=computed(()=>[
@@ -67,7 +81,7 @@ watch([rows,panel,section],([list])=>{
  if(!list.some(s=>s.id===selected.value))selected.value=list[0]?.id||''
 })
 watch(()=>status.value.instance,(current,previous)=>{
- if(current&&previous&&current!==previous){panel.value='';clear();packPage.value=1}
+ if(current&&previous&&current!==previous){panel.value='';clear();packPage.value=1;focusId.value=''}
 })
 function clear(){search.value='';directory.value='';filter.value='all';page.value=1}
 function choose(r){selected.value=r.id;if(matchMedia('(max-width: 940px)').matches) panel.value='detail'}
@@ -95,7 +109,7 @@ const stats=computed(()=>{
  return [
   ['今日 Token',short(t.total),'输入 '+short(t.input)+' · 输出 '+short(t.output),Database,'#7454ed',bins.map(h=>h.total||0),fmt(t.total)],
   ['今日模型响应',fmt(t.calls),'近 5 分钟活跃 '+all.value.filter(active).length+' 个会话',Zap,'#2586e8',bins.map(h=>h.calls||0),fmt(t.calls)],
-  ['今日缓存命中率',t.input?percent(t.cached/t.input*100):'—','缓存输入 '+short(t.cached),Cpu,'#10a58c',bins.map(h=>h.input?h.cached/h.input*100:0),fmt(t.cached)+' / '+fmt(t.input)],
+  ['今日缓存命中率',t.input&&!t.cacheUnknown?percent(t.cached/t.input*100):'—',t.cacheUnknown?'部分响应缺缓存字段':'缓存输入 '+short(t.cached),Cpu,'#10a58c',t.cacheUnknown?null:bins.map(h=>h.input&&!h.cacheUnknown?h.cached/h.input*100:0),t.cacheUnknown?'暂无完整缓存数据':fmt(t.cached)+' / '+fmt(t.input)],
   ['今日压缩',fmt(dayPacks.value.length),'高占用会话 '+all.value.filter(high).length+' 个',Layers,'#ea8b35',bins.map(h=>h.packs),fmt(dayPacks.value.length)]
  ].map(([title,num,sub,icon,color,line,exact],i)=>{
    const missing=!ready.value||(i<3?!canMeasure.value:!all.value.some(s=>s.indexed!==false))
@@ -131,8 +145,8 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
 <template>
 <div class="app" :class="{dark}">
 <header><div class="bar wrap">
-  <div class="logo"><img src="/mark.svg" alt="" width="36" height="36">Codex <strong>Insight</strong></div>
-  <nav><button v-for="([name,Icon],idx) in tabs" :class="{on:section===idx}" :key="name" @click="section=idx"><component :is="Icon" :size="17"/>{{name}}</button></nav>
+  <div class="logo"><img src="/mark.svg" alt="" width="36" height="36">Codex <strong>Insight</strong><small>2.0</small></div>
+  <nav aria-label="功能导航"><button v-for="idx in navOrder" :class="{on:section===idx}" :key="idx" :aria-current="section===idx?'page':undefined" @click="visit(idx)"><component :is="tabs[idx][1]" :size="17"/>{{tabs[idx][0]}}</button></nav>
   <div class="topTools">
     <span class="connection" :class="{bad:!online||!status.healthy}"><i></i>{{!online?'连接中':!status.healthy?'采集异常':!ready?'正在索引':'实时同步'}}</span>
     <button class="icon" :title="hidden?'显示会话标题':'隐藏会话标题'" @click="hidden=!hidden"><EyeOff v-if="hidden"/><Eye v-else/></button>
@@ -143,8 +157,8 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
 <main class="wrap">
  <div class="heading"><h1>{{tabs[section][0]}}</h1><div class="clock"><span>{{status.checked?'同步于 '+clock(status.checked):'等待首次采集'}}</span><button class="icon" title="刷新数据" @click="reload(true)"><RefreshCw :class="{spin:pending}"/></button></div></div>
  <div v-if="!online||!status.healthy||!status.ready" class="banner"><Activity :size="17"/>{{!online?'正在连接本地服务，已有数据保留至上次同步。':!status.healthy?'暂时无法读取会话目录，请检查 CODEX_HOME 或访问权限。':'首次建立索引中　'+status.scanned+' / '+status.found}}</div>
- <div v-if="o.sessions.length && (!o.catalog||o.errors||o.unreadable)" class="banner"><CircleAlert :size="16"/>{{!o.catalog?'会话目录库不可用，暂以 ID 显示标题。':''}}{{o.errors||o.unreadable?'有 '+o.errors+' 条异常日志、'+o.unreadable+' 份文件暂时无法读取。':''}}</div>
- <section class="stats">
+ <div v-if="(o.sessions.length&&!o.catalog)||o.errors||o.unreadable" class="banner"><CircleAlert :size="16"/>{{!o.catalog?'会话目录库不可用，暂以 ID 显示标题。':''}}{{o.errors||o.unreadable?'有 '+o.errors+' 条异常日志、'+o.unreadable+' 个文件或目录暂时无法读取。':''}}</div>
+ <section v-if="section<=2" class="stats">
   <article class="card kpi" v-for="(c,i) in stats" :key="c.title" :style="{'--ink':c.color}">
     <div class="kpiName"><span><component :is="c.icon" :size="16" stroke-width="2.2"/></span>{{c.title}}</div>
     <div class="num" :title="c.exact">{{c.num}}</div>
@@ -197,17 +211,18 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
     <div class="sampleAt" :title="stamp(target.measured)">{{target.measured?'最近采样 · '+ago(target.measured,now):'等待当前窗口采样'}}</div>
     <div v-if="high(target)" class="alert">窗口占用较高，剩余 {{remain(target)}} Token</div>
     <div class="divider"><h4>Token 明细</h4><b>{{fmt(quantity(target,'total'))}}</b></div>
-    <template v-if="hasUsage(target)">
+    <template v-if="hasUsage(target)&&!target.cacheUnknown">
      <div class="stack" v-if="target.total"><i v-for="(n,i) in [target.cached,target.input-target.cached,target.output]" :key="i" :style="{width:(n/target.total*100)+'%'}"></i></div>
      <div class="splitRow" v-for="(n,i) in [target.cached,target.input-target.cached,target.output]" :key="i">
        <span><i :class="'dot d'+i"></i>{{['缓存输入','未缓存输入','输出'][i]}}</span><b>{{fmt(n)}}</b>
      </div>
     </template>
-    <p v-else class="muted">{{target.indexed===false?'没有可读取的会话日志':'暂无响应记录，无法统计用量'}}</p>
+    <p v-else class="muted">{{target.cacheUnknown?'部分响应缺少缓存字段，暂不拆分。':target.indexed===false?'没有可读取的会话日志':'暂无响应记录，无法统计用量'}}</p>
     <div class="divider"><h4>上下文走势</h4><small>最近 {{samples.length}} 次采样</small></div>
     <Plot v-if="samples.length" :data="samples.map(s=>s.used/s.win*100)" :labels="samples.map(s=>clock(s.ts))" :dark="dark" fixed aria-label="上下文占用走势"/>
     <div v-else class="nothing">暂无采样记录</div>
     <button class="expand" @click="panel='detail'">查看响应与压缩明细 <ArrowUpRight :size="15"/></button>
+    <div class="quick"><button @click="visit(3,selected)"><Network/>图谱</button><button @click="visit(4,selected)"><ListRestart/>恢复</button><button @click="visit(5,selected)"><ScanLine/>透视</button></div>
   </aside>
   <aside v-else class="card side empty"><MessageSquare/>选择会话查看详情</aside>
  </section>
@@ -220,6 +235,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
     <label class="select"><select v-model.number="range" aria-label="分析区间"><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="0">全部时间</option></select><ChevronDown/></label>
    </div></div>
    <h1 class="bigNum">{{fmt(sum(days,series))}}</h1><small>{{days[0].day}} 至 {{days.at(-1).day}} · 本机全部会话</small>
+   <p v-if="days.some(d=>d.cacheUnknown)" class="muted">部分响应缺少缓存字段，缓存输入仅累计有记录的数值。</p>
    <Plot bars :dark="dark" :data="days.map(d=>d[series])" :labels="days.map(d=>d.day.slice(5))" aria-label="每日用量"/>
    <div class="matrix"><div v-for="[k,text] in [['input','输入'],['cached','其中缓存'],['output','输出'],['reasoning','其中推理'],['calls','响应次数'],['total','Token 合计']]" :key="k"><small>{{text}}</small><b>{{fmt(sum(days,k))}}</b></div></div>
   </article>
@@ -227,7 +243,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
     <button class="rank" v-for="(s,i) in rank" :key="s.id" @click="locate(s.id)"><small>{{i+1}}</small><b>{{label(s)}}</b><span>{{short(s.total)}}</span><ChevronRight :size="14"/></button>
   </article>
  </section>
- <section v-else class="card pad">
+ <section v-else-if="section===2" class="card pad">
   <div class="between"><div class="flex"><h2>压缩历史</h2><b class="count">{{packs.length}}</b></div><div class="tools">
    <label class="select"><select v-model="packGroup" aria-label="压缩耗时筛选"><option value="all">全部耗时</option><option value="60000">至少 1 分钟</option><option value="120000">至少 2 分钟</option></select><ChevronDown/></label>
    <label class="select"><select v-model="packSort" aria-label="压缩排序"><option value="ts">最近压缩</option><option value="duration">耗时最长</option></select><ChevronDown/></label>
@@ -238,7 +254,13 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
   <div class="empty" v-if="!packs.length">没有符合条件的压缩记录</div>
   <div class="pager"><span>共 {{packs.length}} 次</span><ElPagination v-model:current-page="packPage" layout="prev, pager, next" :page-size="15" :total="packs.length" :pager-count="5"/></div>
  </section>
- <footer><span>Codex Insight　 ·　 本机只读</span><span>顶部指标覆盖所有目录　·　迷你图显示近 24 小时</span></footer>
+ <BranchMap v-else-if="section===3" :key="status.instance" :sessions="all" :focus-id="focusId" :hidden="hidden" @open="inspect" @recover="visit(4,$event)"/>
+ <template v-else>
+  <div v-if="turnError" class="banner" role="alert"><CircleAlert :size="16"/>轮次同步失败，已保留上次加载的数据。<button @click="refreshTurns">重新加载</button></div>
+  <section v-if="!turnsReady" class="card empty" role="status"><RefreshCw :class="{spin:turnPending}"/>{{turnError?'等待重新同步':'正在加载本地轮次统计'}}</section>
+  <component v-else :is="section===4?Recovery:section===5?TokenLab:Portrait" :key="status.instance" :sessions="all" :turns="turns" :focus-id="focusId" :hidden="hidden" :dark="dark" @open="inspect" @branch="visit(3,$event)" @recover="visit(4,$event)" @lab="visit(5,$event)"/>
+ </template>
+ <footer><span>Codex Insight 2.0　 ·　 本机只读</span><span>{{section<=2?'顶部指标覆盖所有目录　·　迷你图显示近 24 小时':'本机日志分析　·　不调用模型'}}</span></footer>
 </main>
 <div v-if="panel" class="overlay" @click.self="panel=''">
  <section class="drawer" role="dialog" aria-modal="true" :aria-label="panel==='help'?'统计说明':'会话详情'">
@@ -249,13 +271,15 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
     <h3>累计消耗和上下文有什么区别？</h3><p>累计消耗按响应 ID 去重，每次只计该次输入与输出。缓存算在输入中，推理算在输出中。继承的父会话累计值不计入分支，Token 总量不能换算为账号实际扣费。</p>
     <p>占用率取最近一条有效 token_count 的 last_token_usage.total_tokens 除以 model_context_window。与客户端扣除保留区、预估新增工具内容后的读数可能不同。压缩或切换窗口后等新采样，旧版无字段时显示暂无采样。</p>
     <h3>如何筛选？</h3><p>活跃指 5 分钟内有事件。高占用指最近采样 ≥ 80%，仅作提醒。固定的会话在筛选结果中优先显示。目录名相同时用一段标识区分。右上角眼睛按钮隐藏标题及目录名称，并清空搜索词。导出不含标题，但保留会话 ID 和时间。没有响应记录的用量在页面显示为 —，导出时留空。</p>
-    <h3>采集状态</h3><p><template v-if="ready">会话文件 {{status.found}} 份，异常日志 {{o.errors||0}} 条，读取失败 {{o.unreadable||0}} 份。{{o.catalog?'本地标题库可用。':'暂时以会话 ID 展示。'}}</template><template v-else>等待首次采集。</template><br>浏览器仅访问本机服务。统计库仅存数值和必要标识，不保存消息内容、工具参数或标题。</p>
+    <h3>如何复盘一个任务？</h3><p>从会话详情进入图谱查看来源与分支，进入恢复中心核对报错和已发生的操作，在 Token 透视中查看分支首次输入、间隔与上下文变化。画像里的任务类别来自本机中英文关键词规则，无法推断业务是否验收通过。缺少轮次 ID 的旧日志会尽量按开始和结束事件归并。</p>
+    <h3>采集状态</h3><p><template v-if="ready">会话文件 {{status.found}} 份，异常日志 {{o.errors||0}} 条，读取失败 {{o.unreadable||0}} 份。{{o.catalog?'本地标题库可用。':'暂时以会话 ID 展示。'}}</template><template v-else>等待首次采集。</template><br>浏览器仅访问本机服务。统计库保存数值、分类和必要标识，不保存消息内容、工具参数或标题。</p>
     </div>
    </template>
    <template v-else-if="target">
     <h3>{{label(target)}}</h3><p class="muted">{{target.model||'模型未知'}}　·　{{project(target)}}</p>
     <div class="tools detailBtns"><button class="border" @click="toggle(selected)"><Pin :size="15"/>{{isPinned(selected)?'取消固定':'固定会话'}}</button><button class="border" @click="copyId"><Check v-if="copied" :size="15"/><Copy v-else :size="15"/>{{copied?'已复制':'复制 ID'}}</button><button class="border" v-if="sessionMap.has(target.parent)" @click="showSession(target.parent)"><GitFork :size="15"/>父会话</button></div>
     <div class="matrix"><div v-for="[key,name] in [['total','累计 Token'],['today','今日 Token'],['calls','模型响应'],['input','输入'],['cached','其中缓存'],['output','输出'],['reasoning','其中推理'],['compactions','压缩次数'],['used','上下文已用']]" :key="key"><small>{{name}}</small><b>{{fmt(quantity(target,key))}}</b></div></div>
+    <div class="quick"><button @click="visit(3,selected)"><Network/>会话图谱</button><button @click="visit(4,selected)"><ListRestart/>恢复中心</button><button @click="visit(5,selected)"><ScanLine/>Token 透视</button></div>
     <p v-if="!hasUsage(target)" class="muted">暂无响应记录，无法统计用量。</p>
     <div class="divider"><h4>上下文占用　{{pct(target)}}</h4><small>窗口 {{fmt(target.window)}}</small></div>
     <small>最近采样　{{stamp(target.measured)}}　 ·　剩余 {{remain(target)}}</small>

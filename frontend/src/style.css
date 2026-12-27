@@ -164,4 +164,17 @@ nav button{align-self:stretch}
 .usage .between{gap:4px}
 @media(max-width:1290px){.usage .raw{display:none}}
 .dark .alert{background:#3a2e2b;color:#ffd5a4}
+.logo small{margin-left:3px;font-size:11px;font-weight:650;color:var(--brand);padding:1px 5px;background:var(--soft);border-radius:6px;letter-spacing:0}
+.bar{gap:clamp(16px,2.1vw,33px)}
+.bar nav{gap:clamp(10px,1.15vw,23px);justify-content:space-between;flex:1}
+.bar nav button{gap:5px}
+.quick{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:14px 0 2px}
+.quick button{background:var(--soft);border-radius:8px;flex:1;color:var(--brand);font-size:13px;padding:8px 5px;white-space:nowrap}
+.quick svg{width:15px;height:15px}
+.banner button{text-decoration:underline;white-space:nowrap}
+@media(max-width:1390px){.bar nav button{font-size:13px;gap:4px}.bar nav{gap:8px}.logo{font-size:19px}.bar{gap:15px}.connection{padding-right:12px;margin-right:4px}}
+@media(max-width:1260px){.bar{height:auto;flex-wrap:wrap;padding-top:13px;gap:7px}.bar nav{order:3;flex:1 0 100%;gap:8px}.bar nav button{padding:10px 3px 13px}.heading{padding-top:18px}}
+@media(max-width:760px){.bar nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 1px;padding:4px 0 10px}.bar nav .on:after{display:none}.bar nav button{padding:8px 1px;border-radius:7px}.bar nav .on{background:var(--soft)}}
+@media(max-width:490px){.bar nav button{font-size:12px}.bar nav svg{display:none}.bar nav{grid-template-columns:repeat(3,minmax(0,1fr)) 1.13fr}.logo small{display:none}}
+@media(max-width:355px){.logo{font-size:16px}.logo img{width:26px;margin-right:0}.bar{gap:3px}.topTools:before{margin-right:1px}}
 @media(max-width:650px){.tot small{max-width:80px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;display:block}.topTools .icon{width:30px}.project select{max-width:100px}}

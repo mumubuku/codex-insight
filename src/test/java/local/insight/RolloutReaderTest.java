@@ -49,6 +49,128 @@ class RolloutReaderTest {
         return events.stream().map(e -> e.type).collect(Collectors.toList());
     }
 
+    // 2.0 event extraction
+    private void inspect(String source) throws IOException {
+        Path path = Files.write(dir.resolve("events.jsonl"), source.getBytes(UTF_8));
+        RolloutReader.Result result = reader.read(path, 0, "child", events::add);
+        assertEquals(0,result.errors);
+        assertEquals(Files.size(path), result.offset);
+    }
+
+    private static String item(String fields) {
+        return message("\"item_completed\",\"turn_id\":\"turn1\",\"item\":{" + fields + "}");
+    }
+
+    @Test void distinguishesForksFromSubagentsAndReviewSources() throws Exception {
+        inspect(line("session_meta","\"id\":\"child\",\"source\":\"cli\",\"cwd\":\"/work\",\"forked_from_id\":\"origin\"")
+                + line("session_meta","\"id\":\"child\",\"source\":{\"subagent\":{\"thread_spawn\":{\"parent_thread_id\":\"spawned\"}}},\"forked_from_id\":\"fork\"")
+                + line("session_meta","\"id\":\"child\",\"thread_source\":\"guardian_review\",\"parent_thread_id\":\"audit\",\"source\":{\"subagent\":{\"other\":\"guardian_review\"}}")
+                + line("session_meta","\"id\":\"child\""));
+        assertEquals(Arrays.asList("user","agent","review","unknown"),
+            events.stream().map(e -> e.kind).collect(Collectors.toList()));
+        assertEquals("origin",events.get(0).parent);
+        assertEquals("/work",events.get(0).cwd);
+        assertEquals("spawned",events.get(1).parent);
+        assertEquals("audit",events.get(2).parent);
+        assertNull(events.get(3).parent);
+    }
+
+    @Test void stripsTemplatesAndClassifiesUserInputWithoutSavingTextOrImages() throws Exception {
+        String secret = "sensitive-value";
+        String raw = new String(new char[1024*1024]).replace('\0','q');
+        inspect(item("\"type\":\"user_message\",\"id\":\"u1\",\"content\":["
+                + "{\"type\":\"text\",\"text\":\"# Files mentioned by the user:\\n" + secret + "\\n## My request:\\n继续吧。\"}]")
+            + item("\"type\":\"UserMessage\",\"id\":\"u2\",\"content\":[{\"type\":\"local_image\",\"path\":\"" + secret + "\"},"
+                + "{\"type\":\"image\",\"image_url\":\"" + raw + "\"},"
+                + "{\"type\":\"text\",\"text\":\"<in-app-browser-context>debug</in-app-browser-context>\\n## My request:\\nWhy this?\"}]")
+            + item("\"type\":\"userMessage\",\"id\":\"u3\",\"content\":[{\"type\":\"text\",\"text\":\"<send_user_message_question_response>\"}]")
+            + item("\"type\":\"UserMessage\",\"id\":\"u4\",\"content\":[{\"type\":\"input_text\",\"text\":\"Please continue!\"}]")
+            + item("\"type\":\"UserMessage\",\"id\":\"u5\",\"content\":[{\"type\":\"text\",\"text\":\"继续处理报错 🔧\"}]")
+            + item("\"type\":\"UserMessage\",\"id\":\"u6\",\"content\":[{\"type\":\"text\",\"text\":\"继续\"},{\"type\":\"localImage\"}]")
+            + item("\"type\":\"UserMessage\",\"id\":\"u7\",\"content\":[{\"type\":\"text\",\"text\":\"# Files mentioned by the user:\\nfile\\n## My request for Codex:\\n\"}]"));
+        assertEquals(6,events.size());
+        assertTrue(events.stream().allMatch(e -> "turn1".equals(e.turn) && "message".equals(e.type)));
+        assertEquals("u1",events.get(0).id);
+        assertEquals(4,events.get(0).chars);
+        assertTrue(events.get(0).resume);
+        assertEquals(2,events.get(1).images);
+        assertEquals("explain",events.get(1).category);
+        assertEquals(9,events.get(1).chars);
+        assertTrue(events.get(2).resume);
+        assertFalse(events.get(3).resume);
+        assertEquals(8,events.get(3).chars);
+        assertEquals("debug",events.get(3).category);
+        assertFalse(events.get(4).resume);
+        assertEquals(0,events.get(5).chars);
+        String stored = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(events);
+        assertFalse(stored.contains(secret));
+        assertFalse(stored.contains("继续"));
+        assertTrue(stored.length()<5000);
+    }
+
+    @Test void turnsIncludeOnlyCoarseErrorCategoriesAndOutcomes() throws Exception {
+        inspect(message("\"task_started\",\"turn_id\":\"t\"")
+                + usage("child").replace("\"response_id\"", "\"turn_id\":\"t\",\"response_id\"")
+                + message("\"task_complete\",\"turn_id\":\"t\",\"duration_ms\":97,\"error\":{\"codex_error_info\":\"usage_limit_exceeded\",\"message\":\"private\"}")
+                + message("\"task_complete\",\"error\":\"HTTP 429\"")
+                + message("\"task_complete\",\"error\":{\"codexErrorInfo\":{\"httpConnectionFailed\":{\"httpStatusCode\":503}}}")
+                + message("\"task_complete\",\"error\":{\"codex_error_info\":\"context_window_exceeded\"}")
+                + message("\"task_complete\",\"error\":{\"message\":\"stream disconnected\"}")
+                + message("\"task_complete\",\"error\":\"unauthorized\"")
+                + message("\"task_complete\",\"error\":\"unknown\"")
+                + message("\"task_complete\",\"error\":null")
+                + message("\"turn_aborted\",\"duration_ms\":17"));
+        assertTrue(events.subList(0,3).stream().allMatch(e -> "t".equals(e.turn)));
+        assertEquals(97,events.get(2).duration);
+        assertTrue(events.subList(2,9).stream().allMatch(e -> "failed".equals(e.status)));
+        assertEquals(Arrays.asList("limit","rate","server","context","network","auth","other"),
+            events.subList(2,9).stream().map(e -> e.category).collect(Collectors.toList()));
+        assertEquals("completed",events.get(9).status);
+        assertEquals("interrupted",events.get(10).status);
+    }
+
+    @Test void itemCompletionCountsFilesAndDetectsLikelyCommandsConservatively() throws Exception {
+        inspect(item("\"type\":\"CommandExecution\",\"id\":\"cmd\",\"command\":[\"mvn\",\"clean\",\"package\"],\"status\":\"completed\"")
+                + item("\"type\":\"command_execution\",\"command\":[\"pwsh.exe\",\"-Command\",\"cd src; npm test\"],\"exit_code\":1")
+                + item("\"type\":\"command_execution\",\"command\":\"svn commit --file private\",\"exit_code\":0")
+                + item("\"type\":\"CommandExecution\",\"command\":\"kubectl apply -f file.yaml\"")
+                + item("\"type\":\"CommandExecution\",\"command\":[\"powershell.exe\",\"-Command\",\"Test-Path D:/test/deploy; Get-Content file; # npm test\"]")
+                + item("\"type\":\"CommandExecution\",\"command\":\"echo 'note; git push'\"")
+                + item("\"type\":\"CommandExecution\",\"command\":\"cat test.log\"")
+                + item("\"type\":\"file_change\",\"id\":\"patch\",\"changes\":{\"a\":{\"diff\":\"sensitive\"},\"b\":{}},\"status\":\"failed\"")
+                + item("\"type\":\"mcpToolCall\",\"status\":\"completed\",\"arguments\":{\"token\":\"private\"}"));
+        assertEquals(Arrays.asList("build","test","commit","deploy","other","other","other"),
+            events.subList(0,7).stream().map(e -> e.category).collect(Collectors.toList()));
+        assertEquals("command", events.get(0).type);
+        assertEquals("cmd",events.get(0).id);
+        assertEquals("completed",events.get(0).status);
+        assertEquals("failed",events.get(1).status);
+        assertEquals("completed",events.get(2).status);
+        assertEquals("unknown",events.get(3).status);
+        assertEquals("change",events.get(7).type);
+        assertEquals(2,events.get(7).files);
+        assertEquals("failed", events.get(7).status);
+        assertEquals("tool",events.get(8).type);
+    }
+
+    @Test void legacyVariantsRetainSeparateChannelsForTurnLevelDeduplication() throws Exception {
+        inspect(message("\"user_message\",\"message\":{\"text\":\"继续\"},\"images\":[\"one\"],\"local_images\":[\"two\"]")
+                + message("\"user_message\",\"message\":\"Go on!\"")
+                + message("\"exec_command_end\",\"call_id\":\"old\",\"command\":[\"bash\",\"-lc\",\"pytest\"],\"exit_code\":0")
+                + message("\"patch_apply_end\",\"changes\":[{\"kind\":\"add\"}],\"success\":false")
+                + message("\"mcp_tool_call_end\",\"status\":{\"unexpected\":true}")
+                + item("\"type\":\"UserMessage\",\"content\":[{\"type\":\"text\",\"text\":\"继续\"}]"));
+        assertEquals(Arrays.asList("legacyMessage","legacyMessage","legacyCommand","legacyChange","legacyTool","message"),types());
+        assertEquals(2,events.get(0).images);
+        assertFalse(events.get(0).resume);
+        assertTrue(events.get(1).resume);
+        assertEquals("old",events.get(2).id);
+        assertEquals("test",events.get(2).category);
+        assertEquals(1,events.get(3).files);
+        assertEquals("failed",events.get(3).status);
+        assertEquals("unknown",events.get(4).status);
+    }
+
     @Test void isoOffsetsPreserveTheSameInstant() throws IOException {
         String records = context() + context().replace(TS,"2026-12-27T08:17:34.234500+00:00")
                 + context().replace(TS,"2026-12-27T16:17:34.234+08:00");

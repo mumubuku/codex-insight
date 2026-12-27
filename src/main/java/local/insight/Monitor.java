@@ -39,10 +39,12 @@ class Monitor {
     private final Map<String,Integer> missing=new HashMap<>();
     private Map<String,Map<String,Object>> titles=Collections.emptyMap();
     private volatile Map<String,Object> view=Collections.emptyMap();
+    private volatile Map<String,Source> sourcesById=Collections.emptyMap();
+    private final AtomicBoolean inspecting=new AtomicBoolean();
     private volatile long lastCheck, revision;
     private long lastHour=-1, catalogTime;
     private boolean catalogAvailable=false, dirty=true;
-    private int ioErrors=-1;
+    private int ioErrors=-1, walkFailures;
     private volatile int found, scanned;
     private volatile boolean ready;
     private volatile boolean healthy=true;
@@ -61,10 +63,19 @@ class Monitor {
     }
     private Map<String,Source> discover() throws IOException {
         Map<String,Source> files=new HashMap<>();
+        walkFailures=0;
         for(String folder:Arrays.asList("archived_sessions","sessions")){
             Path dir=home.resolve(folder);
             if(Files.notExists(dir))continue;
             Files.walkFileTree(dir,new SimpleFileVisitor<Path>(){
+                @Override public FileVisitResult visitFileFailed(Path path,IOException ex) {
+                    walkFailures++;
+                    return FileVisitResult.CONTINUE;
+                }
+                @Override public FileVisitResult postVisitDirectory(Path path,IOException ex){
+                    if(ex!=null)walkFailures++;
+                    return FileVisitResult.CONTINUE;
+                }
                 @Override public FileVisitResult visitFile(Path path,BasicFileAttributes attr) {
                     Matcher match=NAME.matcher(path.getFileName().toString());
                     if(attr.isRegularFile() && match.find()){
@@ -103,7 +114,7 @@ class Monitor {
                         if(cwd!=null && !cwd.trim().isEmpty()){
                             String clean=cwd.replace('\\','/').replaceAll("/+$","");
                             String label=clean.substring(clean.lastIndexOf('/')+1);
-                            String key=groups.computeIfAbsent(clean,k->UUID.nameUUIDFromBytes(k.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
+                            String key=groups.computeIfAbsent(clean,InsightStore::directoryKey);
                             meta.put("directory",key);meta.put("project",label);
                         }
                         String title=rs.getString(2);
@@ -128,11 +139,12 @@ class Monitor {
         try {
             long now=System.currentTimeMillis();
             Map<String,Source> sources=discover();
+            sourcesById=sources;
             if(!Files.isDirectory(home.resolve("sessions")) && sources.isEmpty())throw new IOException();
             boolean isNew=sources.size()!=found;
             found=sources.size();
             if(isNew || now-catalogTime>12500) {readCatalog();catalogTime=now;}
-            int failures=0;
+            int failures=walkFailures;
             List<Map.Entry<String,Source>> order=new ArrayList<>(sources.entrySet());
             order.sort(Comparator.comparingLong((Map.Entry<String,Source> e)->e.getValue().modified).reversed());
             int count=0;
@@ -148,7 +160,7 @@ class Monitor {
                 count++;
                 if(!ready)scanned=count;
             }
-            for(String sid:store.indexed()){
+            if(walkFailures==0)for(String sid:store.indexed()){
                 if(!sources.containsKey(sid) && missing.merge(sid,1,Integer::sum)>=3) {
                     store.remove(sid);missing.remove(sid);dirty=true;
                 }
@@ -182,6 +194,25 @@ class Monitor {
         Map<String,Object> snapshot=new HashMap<>(view);
         snapshot.put("status",status());
         return snapshot;
+    }
+    Map<String,Object> turns(long after,long until) throws SQLException {
+        Map<String,Object> v=view;
+        long hi=((Number)v.getOrDefault("turnSeq",0)).longValue();
+        Map<String,Object> page=store.turns(Math.max(0,after),Math.min(hi,Math.max(0,until)));
+        page.put("instance",instance);
+        page.put("epoch",v.getOrDefault("turnEpoch",0));
+        return page;
+    }
+    Set<String> changedFiles(String id,String turn) {
+        Source source=sourcesById.get(id);
+        if(source==null || turn.isEmpty() || !Files.isRegularFile(source.path,LinkOption.NOFOLLOW_LINKS))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if(!inspecting.compareAndSet(false,true))throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        try {
+            return new RolloutReader().changedFiles(source.path,id,turn);
+        }catch(IOException ex){
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }finally{inspecting.set(false);}
     }
     SseEmitter subscribe(){
         return subscribe(new SseEmitter(300000L));

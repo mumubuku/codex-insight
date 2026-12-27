@@ -55,7 +55,22 @@ try {
     if ($last.calls -ne 2 -or $last.cached -ne 900 -or $last.reasoning -ne 20) {throw 'Duplicate response or incorrect subtotals'}
     $detail=Invoke-RestMethod "$url/api/session/$sid"
     if ($detail.responses.Count -ne 2 -or $detail.samples.Count -ne 2) {throw 'Unexpected session details'}
-    Write-Output 'PASS: bundled UI, initial import, append, response deduplication, context reset and session detail'
+    $before=Invoke-RestMethod "$url/api/overview"
+    Write-TestEvent 'event_msg' @{type='task_started';turn_id='t1'}
+    Write-TestEvent 'event_msg' @{type='item_completed';turn_id='t1';item=@{type='UserMessage';id='u1';content=@(@{type='text';text='Please continue'})}}
+    Write-TestEvent 'event_msg' @{type='item_completed';turn_id='t1';item=@{type='FileChange';id='f1';status='completed';changes=@(@{path='/example/demo.java';diff='SECRET_CONTENT'})}}
+    Write-TestEvent 'event_msg' @{type='task_complete';turn_id='t1';error=@{codex_error_info='usage_limit_exceeded'}}
+    for ($i=0; $i -lt 50; $i++) {
+        $page=Invoke-RestMethod "$url/api/turns?after=$($before.turnSeq)"
+        $found=@($page.turns | Where-Object {$_.key -eq 't1' -and $_.status -eq 'failed'})
+        if($found.Count){break}
+        Start-Sleep -Milliseconds 250
+    }
+    if ($found.Count -ne 1 -or !$found[0].resume -or $found[0].category -ne 'limit' -or $found[0].files -ne 1) {throw 'Turn summary did not update'}
+    if (($page | ConvertTo-Json -Depth 12) -match 'SECRET_CONTENT|demo.java|Please continue') {throw 'Turn API leaked source content'}
+    $files=Invoke-RestMethod "$url/api/session/$sid/changes?turn=t1"
+    if($files.Count -ne 1 -or $files[0] -ne 'demo.java'){throw 'Unexpected file preview'}
+    Write-Output 'PASS: bundled UI, import, append, deduplication, context reset, details, turn delta, error classification and private file preview'
 } finally {
     if ($process -and !$process.HasExited) {
         $process.Kill()

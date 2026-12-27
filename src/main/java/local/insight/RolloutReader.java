@@ -1,12 +1,14 @@
 package local.insight;
 
 import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.github.luben.zstd.ZstdInputStream;
 
 import java.io.IOException;
@@ -20,7 +22,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.function.Consumer;
 
-/** Reads only telemetry fields. Chat text, images and tool arguments are skipped by the JSON parser. */
+/** Emits telemetry, not source content. Text and commands are reduced to local signals at read time. */
 public class RolloutReader {
     private static final ObjectReader JSON = new ObjectMapper()
             .disable(JsonParser.Feature.AUTO_CLOSE_SOURCE)
@@ -36,6 +38,12 @@ public class RolloutReader {
 
     public static class Event {
         public String type, id, model, parent;
+        public String turn, kind, status, category;
+        /** Only on metadata events. The index uses this to derive an anonymous directory key. */
+        public String cwd;
+        public int chars, images, files;
+        transient java.util.Set<String> names;
+        public boolean resume;
         public long ts = -1, input = -1, cached = -1, output = -1, reasoning = -1;
         public long window = -1, used = -1, duration = -1;
     }
@@ -46,6 +54,22 @@ public class RolloutReader {
      * The caller persists the checkpoint and the events in a single transaction.
      */
     public Result read(Path file, long offset, String threadId, Consumer<Event> sink) throws IOException {
+        return read(file,offset,threadId,sink,JSON);
+    }
+    java.util.Set<String> changedFiles(Path file,String sid,String turn) throws IOException {
+        java.util.Set<String> names=new java.util.LinkedHashSet<>();
+        String[] active={null};
+        read(file,0,sid,e->{
+            if("start".equals(e.type))active[0]=e.turn;
+            if("end".equals(e.type))active[0]=null;
+            if(e.names!=null && ("change".equals(e.type)||"legacyChange".equals(e.type))
+                    && turn.equals(e.turn==null?active[0]:e.turn)){
+                for(String name:e.names)if(names.size()<50)names.add(name);
+            }
+        },JSON.withAttribute("inspectBasenames",true));
+        return names;
+    }
+    private Result read(Path file, long offset, String threadId, Consumer<Event> sink,ObjectReader parser) throws IOException {
         Result result = new Result();
         boolean compressed = file.getFileName().toString().endsWith(".zst");
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
@@ -66,7 +90,7 @@ public class RolloutReader {
                     Event event = null;
                     boolean malformed = false;
                     try {
-                        Record record = JSON.readValue(lines);
+                        Record record = parser.readValue(lines);
                         event = decode(record, threadId);
                     } catch (JsonProcessingException | DateTimeParseException | InvalidRecord ex) {
                         // Never print Jackson's error text: it can contain the original payload.
@@ -92,6 +116,7 @@ public class RolloutReader {
         Payload p = record.payload;
         if (thread != null && p.thread_id != null && !thread.equals(p.thread_id)) return null;
         Event event = new Event();
+        event.turn = p.turn_id;
         switch (record.type) {
             case "token_usage_record":
                 if (empty(p.response_id) || p.usage == null || p.usage.input_tokens < 0
@@ -109,10 +134,11 @@ public class RolloutReader {
                 if (thread != null && !thread.equals(p.id)) return null;
                 event.type = "meta";
                 event.id = p.id;
-                event.parent = p.forked_from_id;
+                event.cwd = p.cwd;
+                RolloutSignals.metadata(event, p.thread_source, p.source, p.parent_thread_id, p.forked_from_id);
                 break;
             case "turn_context":
-                if (empty(p.model)) return null;
+                if (empty(p.model) && empty(p.turn_id)) return null;
                 event.type = "model";
                 event.model = p.model;
                 break;
@@ -133,10 +159,8 @@ public class RolloutReader {
                         event.window = p.info.model_context_window;
                         break;
                     case "item_completed":
-                        if (p.item == null || !"ContextCompaction".equalsIgnoreCase(p.item.type)) return null;
-                        if (empty(p.item.id)) throw new InvalidRecord();
-                        event.type = "compaction";
-                        event.id = p.item.id;
+                        if (p.item == null || !RolloutSignals.item(event, p.item)) return null;
+                        if ("compaction".equals(event.type) && empty(event.id)) throw new InvalidRecord();
                         if (p.started_at_ms >= 0 && p.completed_at_ms >= p.started_at_ms)
                             event.duration = p.completed_at_ms - p.started_at_ms;
                         break;
@@ -149,9 +173,14 @@ public class RolloutReader {
                     case "turn_aborted":
                         event.type = "end";
                         event.id = p.turn_id;
+                        event.status = "turn_aborted".equals(p.type) ? "interrupted"
+                                : p.error != null ? "failed" : "completed";
+                        event.category = p.error;
                         event.duration = p.duration_ms;
                         break;
-                    default: return null;
+                    default:
+                        if (!RolloutSignals.legacy(event, p)) return null;
+                        event.duration = p.duration_ms;
                 }
                 break;
             default: return null;
@@ -173,19 +202,25 @@ public class RolloutReader {
         public String timestamp, type;
         public Payload payload;
     }
-    private static class Payload {
-        public String type, id, thread_id, turn_id, model, forked_from_id, response_id, compaction_response_id;
+    private static class Payload extends RolloutSignals.Action {
+        @JsonAlias("threadId") public String thread_id;
+        @JsonAlias("turnId") public String turn_id;
+        @JsonAlias("forkedFromId") public String forked_from_id;
+        @JsonAlias("parentThreadId") public String parent_thread_id;
+        @JsonAlias("threadSource") @JsonDeserialize(using=RolloutSignals.Scalar.class)
+        public String thread_source;
+        public String model, response_id, compaction_response_id;
+        @JsonDeserialize(using=RolloutSignals.Scalar.class) public String cwd;
+        @JsonDeserialize(using=RolloutSignals.Origin.class) public RolloutSignals.Source source;
+        @JsonDeserialize(using=RolloutSignals.ErrorCode.class) public String error;
         public long started_at_ms = -1, completed_at_ms = -1, duration_ms = -1, model_context_window = -1;
         public Usage usage;
         public Info info;
-        public Item item;
+        public RolloutSignals.Item item;
     }
     private static class Usage {
         public long input_tokens = -1, cached_input_tokens = -1, output_tokens = -1;
         public long reasoning_output_tokens = -1, total_tokens = -1;
-    }
-    private static class Item {
-        public String type, id;
     }
     private static class Info {
         public Usage last_token_usage;

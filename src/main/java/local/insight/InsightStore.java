@@ -13,7 +13,11 @@ import java.util.concurrent.TimeUnit;
 /** Single writer, one transaction per file. Queries never read the source catalog. */
 final class InsightStore implements AutoCloseable {
     static class State {
-        public String id, parent, model, file;
+        public String id, parent, model, file, activeTurn, directory, kind="unknown";
+        public int turns, messages, changes, failed, generated, cacheUnknown;
+        public String turnAlias, looseMessage;
+        public boolean explicitStart;
+        public long edge;
         public long modified, bytes, offset, updated, measured, used=-1, window=-1;
         public boolean running;
         public int errors;
@@ -25,6 +29,7 @@ final class InsightStore implements AutoCloseable {
     private final FileChannel lock;
     private final RolloutReader reader = new RolloutReader();
     private final Map<String,State> states=new HashMap<>();
+    private long turnEpoch;
 
     InsightStore(Path data,Path home) throws Exception {
         String partition=UUID.nameUUIDFromBytes(home.toString().getBytes(StandardCharsets.UTF_8)).toString();
@@ -34,7 +39,8 @@ final class InsightStore implements AutoCloseable {
             lock.close();
             throw new IOException("Another Codex Insight instance owns this index");
         }
-        url="jdbc:sqlite:"+parent.resolve("insight.db").toAbsolutePath();
+        // A downgrade can still open the previous database without seeing the v2 checkpoints.
+        url="jdbc:sqlite:"+parent.resolve("insight-v2.db").toAbsolutePath();
         db=DriverManager.getConnection(url);
         try(Statement st=db.createStatement()) {
             st.execute("PRAGMA journal_mode=WAL");
@@ -47,6 +53,7 @@ final class InsightStore implements AutoCloseable {
             st.execute("CREATE TABLE IF NOT EXISTS sample(sid TEXT,ts INTEGER,used INTEGER,win INTEGER)");
             st.execute("CREATE INDEX IF NOT EXISTS sample_session ON sample(sid,ts)");
             st.execute("CREATE TABLE IF NOT EXISTS pack(sid TEXT,eid TEXT,ts INTEGER,duration INTEGER,PRIMARY KEY(sid,eid))");
+            TurnIndex.init(st);
             try(ResultSet rs=st.executeQuery("SELECT checkpoint FROM cursor")){
                 while(rs.next()) {
                     State state=JSON.readValue(rs.getString(1), State.class);
@@ -58,16 +65,35 @@ final class InsightStore implements AutoCloseable {
 
     Set<String> indexed(){return new HashSet<>(states.keySet());}
 
+    // Cheaply distinguish append from truncation followed by rapid regrowth. Hash
+    // only the header and the bytes immediately before the committed line boundary.
+    private static long boundary(Path path,long offset) throws IOException {
+        if(offset==0)return 0;
+        java.util.zip.CRC32 crc=new java.util.zip.CRC32();
+        try(FileChannel source=FileChannel.open(path,StandardOpenOption.READ)){
+            if(offset>source.size())throw new IOException("File changed during scan");
+            for(long start:new long[]{0,Math.max(0,offset-1024)}){
+                java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate((int)Math.min(1024,offset-start));
+                source.position(start);
+                while(bytes.hasRemaining())if(source.read(bytes)<0)throw new IOException("Truncated input");
+                crc.update(bytes.array());
+                if(offset<=1024)break;
+            }
+        }
+        return crc.getValue();
+    }
     boolean ingest(String id,Path path,long size,long modified) throws Exception {
         State old=states.get(id);
         String file=path.getFileName().toString();
-        boolean same=old!=null && file.equals(old.file) && (old.errors==0 || old.readerVersion>=1);
+        boolean same=old!=null && file.equals(old.file) && old.readerVersion==3;
         if (same && old.bytes==size && old.modified==modified) return false;
-        boolean append=same && !file.endsWith(".zst") && size>old.bytes && modified>=old.modified;
+        boolean append=same && !file.endsWith(".zst") && size>old.bytes && modified>=old.modified &&
+                old.edge==boundary(path,old.offset);
         State state=append ? JSON.convertValue(old, State.class) : new State();
-        state.id=id; state.file=file; state.modified=modified; state.bytes=size; state.readerVersion=1;
+        state.id=id; state.file=file; state.modified=modified; state.bytes=size; state.readerVersion=3;
         db.setAutoCommit(false);
-        try (PreparedStatement u=db.prepareStatement("INSERT OR IGNORE INTO usage VALUES(?,?,?,?,?,?,?)");
+        try (TurnIndex turns=new TurnIndex(db,state);
+             PreparedStatement u=db.prepareStatement("INSERT OR IGNORE INTO usage VALUES(?,?,?,?,?,?,?)");
              PreparedStatement s=db.prepareStatement("INSERT INTO sample VALUES(?,?,?,?)");
              PreparedStatement c=db.prepareStatement("INSERT OR IGNORE INTO pack VALUES(?,?,?,?)");
              PreparedStatement save=db.prepareStatement("INSERT OR REPLACE INTO cursor VALUES(?,?)")) {
@@ -78,10 +104,14 @@ final class InsightStore implements AutoCloseable {
                     switch(event.type){
                         case "usage":
                             if (event.model!=null) state.model=event.model;
-                            bind(u,event.id,id,event.ts,event.input,Math.max(0,event.cached),event.output,Math.max(0,event.reasoning));
+                            if(bind(u,event.id,id,event.ts,event.input,event.cached>event.input?-1:event.cached,event.output,Math.max(0,event.reasoning))==0)return;
                             break;
-                        case "model": state.model=event.model;break;
-                        case "meta": state.parent=event.parent;break;
+                        case "model": if(event.model!=null)state.model=event.model;break;
+                        case "meta":
+                            state.parent=event.parent;
+                            if(event.kind!=null)state.kind=event.kind;
+                            if(event.cwd!=null&&!event.cwd.trim().isEmpty())state.directory=directoryKey(event.cwd);
+                            break;
                         case "start":
                             state.running=true;
                             if(event.window>0 && state.window!=event.window) {
@@ -97,18 +127,22 @@ final class InsightStore implements AutoCloseable {
                         case "reset":
                             state.used=-1; state.measured=0; break;
                         case "compaction":
-                            bind(c,id,event.id,event.ts,event.duration);
+                            if(bind(c,id,event.id,event.ts,event.duration)==0)return;
                             break;
                         default: break;
                     }
+                    turns.accept(event);
                 } catch (SQLException ex) { throw new IllegalStateException(ex); }
             });
+            turns.flush();
             state.offset=result.offset;
+            if(!file.endsWith(".zst"))state.edge=boundary(path,state.offset);
             state.errors+=result.errors;
             // If the file grew while it was open, don't replay a tail already returned by the reader.
             state.bytes=Math.max(state.bytes,state.offset);
             bind(save,id,JSON.writeValueAsString(state));
             db.commit();
+            if(old!=null&&!append)turnEpoch++;
             states.put(id,state);
             return true;
         } catch(Exception ex) {
@@ -116,18 +150,24 @@ final class InsightStore implements AutoCloseable {
         } finally {db.setAutoCommit(true);}
     }
 
-    private static void bind(PreparedStatement st,Object... fields) throws SQLException {
+    static String directoryKey(String cwd) {
+        String clean=cwd.replace('\\','/').replaceAll("/+$","");
+        if(clean.startsWith("//?/"))clean=clean.substring(4);
+        if(clean.length()>1&&clean.charAt(1)==':')clean=clean.toLowerCase(Locale.ROOT);
+        return UUID.nameUUIDFromBytes(clean.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+    private static int bind(PreparedStatement st,Object... fields) throws SQLException {
         for (int i=0;i<fields.length;i++) st.setObject(i+1,fields[i]);
-        st.executeUpdate();
+        return st.executeUpdate();
     }
     private void clear(String id) throws SQLException {
-        for(String table:Arrays.asList("usage","sample","pack","cursor")){
+        for(String table:Arrays.asList("usage","sample","pack","cursor","turns","items")){
             try(PreparedStatement ps=db.prepareStatement("DELETE FROM "+table+" WHERE sid=?")){bind(ps,id);}
         }
     }
     void remove(String id) throws SQLException{
         db.setAutoCommit(false);
-        try{clear(id);db.commit();states.remove(id);}
+        try{clear(id);db.commit();states.remove(id);turnEpoch++;}
         catch(SQLException ex){db.rollback();throw ex;}
         finally{db.setAutoCommit(true);}
     }
@@ -150,7 +190,7 @@ final class InsightStore implements AutoCloseable {
     static long midnight() {
         return LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
-    private static final String METRICS="sum(inp) input,sum(cache) cached,sum(outp) output,sum(reason) reasoning,sum(inp+outp) total,count(*) calls";
+    private static final String METRICS="sum(inp) input,sum(max(cache,0)) cached,sum(cache<0) cacheUnknown,sum(outp) output,sum(reason) reasoning,sum(inp+outp) total,count(*) calls";
     private static final String PACKS="SELECT sid id,ts,duration FROM pack ";
     Map<String,Object> snapshot(Map<String,Map<String,Object>> catalog) throws SQLException {
         Map<String,Object> result=new LinkedHashMap<>();
@@ -171,6 +211,13 @@ final class InsightStore implements AutoCloseable {
             if(missing)st=new State();
             Map<String,Object> r=new LinkedHashMap<>();
             r.put("id",id);
+            if(st.directory!=null)r.put("directory",st.directory);
+            r.put("kind",st.kind);
+            r.put("turns",st.turns);
+            r.put("messages",st.messages);
+            r.put("changes",st.changes);
+            r.put("failed",st.failed);
+            r.put("cacheUnknown",st.cacheUnknown);
             r.putAll(catalog.getOrDefault(id,Collections.emptyMap()));
             if(st.model!=null)r.put("model",st.model);
             r.put("parent",st.parent);
@@ -187,6 +234,8 @@ final class InsightStore implements AutoCloseable {
         }
         sessions.sort(Comparator.comparingLong((Map<String,Object> r)->((Number)r.get("updated")).longValue()).reversed());
         result.put("sessions",sessions);
+        result.put("turnEpoch",turnEpoch);
+        result.put("turnSeq",rows(db,"SELECT coalesce(max(seq),0) n FROM turns").get(0).get("n"));
         result.put("errors",errors);
         result.put("daily",rows(db,"SELECT strftime('%Y-%m-%d',ts/1000,'unixepoch','localtime') day,"+METRICS+" FROM usage GROUP BY day ORDER BY day"));
         long firstHour=TimeUnit.HOURS.toMillis(TimeUnit.MILLISECONDS.toHours(System.currentTimeMillis())-23);
@@ -195,6 +244,11 @@ final class InsightStore implements AutoCloseable {
         return result;
     }
 
+    Map<String,Object> turns(long after,long until) throws SQLException {
+        try(Connection conn=DriverManager.getConnection(url)){
+            return TurnIndex.page(conn,after,until);
+        }
+    }
     Map<String,Object> history(String id) throws SQLException {
         Map<String,Object> out=new LinkedHashMap<>();
         try(Connection conn=DriverManager.getConnection(url)){

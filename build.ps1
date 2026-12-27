@@ -25,6 +25,8 @@ try{
     try{
         & npm.cmd ci --ignore-scripts --no-audit --no-fund
         if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
+        & node --test
+        if($LASTEXITCODE -ne 0){throw 'Frontend tests failed'}
         & npm.cmd run build
         if($LASTEXITCODE -ne 0){throw 'UI build failed'}
     } finally { Pop-Location }
