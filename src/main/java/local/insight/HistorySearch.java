@@ -11,7 +11,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
 
-/** Explicit, on-demand search. No full text, search terms or result files go into the index. */
+/** Explicit search. Only opted-in monitors cache text. Queries and results remain in memory. */
 @RestController
 @RequestMapping("/api/search")
 class HistorySearch {
@@ -47,6 +47,34 @@ class HistorySearch {
         public int offset;
     }
 
+    public static final class IndexRequest {
+        public String profile, action;
+    }
+
+    private Monitor source(String profile) {
+        if (profile == null || profile.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        Monitor monitor = sources.get().get(profile);
+        if (monitor == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return monitor;
+    }
+
+    @GetMapping("/index")
+    HistoryIndex.Status status(@RequestParam String profile) {
+        Monitor monitor = source(profile);
+        return monitor.fullText.status(profile, monitor.status());
+    }
+
+    @PostMapping("/index")
+    HistoryIndex.Status index(@RequestBody IndexRequest request) {
+        Monitor monitor = source(request.profile);
+        Map<String,Object> status = monitor.status();
+        monitor.fullText.configure(request.action);
+        if (Boolean.TRUE.equals(status.get("ready")) && Boolean.TRUE.equals(status.get("healthy"))) {
+            monitor.fullText.refresh(monitor.searchFiles(), ((Number)status.get("revision")).longValue());
+        }
+        return monitor.fullText.status(request.profile, status);
+    }
+
     public static final class Hit {
         public String profile, sid, turn, title, project, kind, excerpt;
         public boolean archived;
@@ -56,7 +84,7 @@ class HistorySearch {
     public static final class Page {
         public String job;
         public boolean done, limited;
-        public int count, next, total, checked, skipped, failures, unavailable;
+        public int count, next, total, checked, indexed, skipped, failures, unavailable;
         public List<Hit> hits;
     }
 
@@ -163,7 +191,7 @@ class HistorySearch {
         private long start;
         volatile boolean done, cancelled, limited;
         volatile long touched = System.currentTimeMillis();
-        volatile int total, checked, skipped, failures, unavailable;
+        volatile int total, checked, indexed, skipped, failures, unavailable;
         Job(Query q, Map<String,Monitor> monitors) {
             this.query = q;
             this.monitors = monitors;
@@ -205,9 +233,14 @@ class HistorySearch {
                 total = sessions.size();
                 for (Session s : sessions) {
                     if (stopped()) break;
-                    HistorySearchLog search = new HistorySearchLog(query, s, MAX_RESULTS - results.size(), this::stopped);
+                    int capacity = MAX_RESULTS - results.size();
+                    HistorySearchLog search = monitors.get(s.profile).fullText.search(query, s, capacity, this::stopped);
+                    boolean usedIndex = search != null;
                     try {
-                        search.scan();
+                        if (!usedIndex) {
+                            search = new HistorySearchLog(query, s, capacity, this::stopped);
+                            search.scan();
+                        }
                     } catch (Exception readFailed) {
                         // A parse error can include the source text. Report counts only.
                         failures++;
@@ -216,6 +249,7 @@ class HistorySearch {
                     skipped += search.skipped;
                     synchronized (this) {
                         results.addAll(search.hits());
+                        if (usedIndex) indexed++;
                         checked++;
                         if (search.overflow || results.size() >= MAX_RESULTS && checked < total) limited = true;
                     }
@@ -237,6 +271,7 @@ class HistorySearch {
             p.count = results.size();
             p.total = total;
             p.checked = checked;
+            p.indexed = indexed;
             p.skipped = skipped;
             p.failures = failures;
             p.unavailable = unavailable;

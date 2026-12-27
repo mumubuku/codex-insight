@@ -24,6 +24,7 @@ final class InsightStore implements AutoCloseable {
         public int readerVersion;
     }
     private static final ObjectMapper JSON=new ObjectMapper();
+    final Path directory;
     private final String url;
     private final Connection db;
     private final FileChannel lock;
@@ -35,6 +36,7 @@ final class InsightStore implements AutoCloseable {
     InsightStore(Path data,Path home) throws Exception {
         String partition=UUID.nameUUIDFromBytes(home.toString().getBytes(StandardCharsets.UTF_8)).toString();
         Path parent=Files.createDirectories(data.resolve(partition));
+        directory=parent;
         lock=FileChannel.open(parent.resolve("writer.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);
         if(lock.tryLock()==null){
             lock.close();
@@ -69,10 +71,10 @@ final class InsightStore implements AutoCloseable {
 
     // Cheaply distinguish append from truncation followed by rapid regrowth. Hash
     // only the header and the bytes immediately before the committed line boundary.
-    private static long boundary(Path path,long offset) throws IOException {
+    static long boundary(Path path,long offset) throws IOException {
         if(offset==0)return 0;
         java.util.zip.CRC32 crc=new java.util.zip.CRC32();
-        try(FileChannel source=FileChannel.open(path,StandardOpenOption.READ)){
+        try(FileChannel source=FileChannel.open(path,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
             if(offset>source.size())throw new IOException("File changed during scan");
             for(long start:new long[]{0,Math.max(0,offset-1024)}){
                 java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate((int)Math.min(1024,offset-start));

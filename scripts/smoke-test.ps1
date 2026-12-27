@@ -38,8 +38,10 @@ try {
     $r=@{response_id="r1";usage=@{input_tokens=900;output_tokens=100;cached_input_tokens=450;reasoning_output_tokens=10}}
     Write-TestEvent 'token_usage_record' $r
     Write-TestEvent 'event_msg' @{type='token_count';info=@{last_token_usage=@{total_tokens=7500};model_context_window=10000}}
-    $arguments="-Dfile.encoding=UTF-8 -jar ""$source"" --server.port=$port --insight.home=""$homeDir"" --insight.data=""$root\index"" --insight.interval=250"
+    $arguments="-Dfile.encoding=UTF-8 -jar ""$source"" --server.port=$port --insight.home=""$homeDir"" --insight.data=""$root\index"" --insight.interval=250 --insight.tray=false"
     $process=Start-Process -WindowStyle Hidden -FilePath $java -ArgumentList $arguments -WorkingDirectory $root -RedirectStandardOutput "$root\app.log" -RedirectStandardError "$root\app.err" -PassThru
+    # Windows PowerShell needs a live handle before the child exits to retain its exit code.
+    $null=$process.Handle
     $first=Wait-TestSample 1000 7500
     if ($first.calls -ne 1 -or $first.window -ne 10000) {throw 'Incorrect initial sample'}
     $html=(Invoke-WebRequest -UseBasicParsing $url).Content
@@ -85,6 +87,28 @@ try {
     }
     if(!$p.done -or $p.count -ne 1 -or $p.hits[0].turn -ne 't1' -or $p.hits[0].excerpt){throw 'Unexpected history search result'}
     Send-InsightTestRequest 'search/cancel' @{job=$p.job} | Out-Null
+    $tray=Invoke-RestMethod "$url/api/tray"
+    if($tray.requested -or $tray.available -or $tray.enabled){throw 'Unexpected tray state in headless smoke test'}
+    $rules=Send-InsightTestRequest 'tray' @{options=@{minutes=30;fresh=12345}}
+    if($rules.options.minutes -ne 30 -or $rules.options.fresh -ne 12345){throw 'Tray rule did not persist'}
+    $primary=$registry.profiles[0].id
+    $state=Invoke-RestMethod "$url/api/search/index?profile=$primary"
+    if($state.enabled -or $state.state -ne 'off' -or $state.bytes){throw 'Index must be opt-in'}
+    $state=Send-InsightTestRequest 'search/index' @{profile=$primary;action='enable'}
+    for($i=0;$i -lt 80 -and $state.state -ne 'ready';$i++){
+        Start-Sleep -Milliseconds 150
+        $state=Invoke-RestMethod "$url/api/search/index?profile=$primary"
+    }
+    if($state.state -ne 'ready' -or $state.indexed -ne 1 -or $state.records -lt 1){throw 'Index build failed'}
+    $p=Send-InsightTestRequest 'search' @{query='please continue';kind='user';profile=$primary}
+    for ($i=0; $i -lt 40 -and !$p.done; $i++) {
+        Start-Sleep -Milliseconds 150
+        $p=Send-InsightTestRequest 'search/page' @{job=$p.job;offset=0}
+    }
+    if(!$p.done -or $p.count -ne 1 -or $p.indexed -ne 1 -or $p.hits[0].turn -ne 't1' -or $p.hits[0].excerpt){throw 'Index/scan mismatch'}
+    Send-InsightTestRequest 'search/cancel' @{job=$p.job} | Out-Null
+    $state=Send-InsightTestRequest 'search/index' @{profile=$primary;action='disable'}
+    if($state.enabled -or $state.state -ne 'off' -or $state.bytes -or !(Test-Path -LiteralPath $rollout)){throw 'Index removal failed'}
     $other=Join-Path $root 'another home'
     $logs=New-Item -ItemType Directory -Path (Join-Path $other 'sessions') -Force
     Copy-Item -LiteralPath $rollout -Destination $logs.FullName
@@ -97,7 +121,10 @@ try {
     if($more.sessions[0].total -ne 2000 -or $more.status.instance -eq $before.status.instance){throw 'Profile isolation failed'}
     Send-InsightTestRequest 'profiles' @{action='remove';id=$extra.id} | Out-Null
     if(!(Test-Path -LiteralPath (Join-Path $logs.FullName "rollout-$sid.jsonl"))){throw 'Disconnect removed source files'}
-    Write-Output 'PASS: bundled UI, ingestion, deduplication, context resets, turn delta, private file preview, rolling usage, search and multiple profiles'
+    Send-InsightTestRequest 'tray/exit' @{instance=$before.status.instance} | Out-Null
+    if(!$process.WaitForExit(20000)){throw 'Graceful shutdown timed out'}
+    if($process.ExitCode -ne 0){throw "Unexpected server exit code: $($process.ExitCode)"}
+    Write-Output 'PASS: bundled UI, ingestion, deduplication, context resets, turn delta, private file preview, rolling usage, profile isolation, history scan, index lifecycle, tray rules and graceful shutdown'
 } finally {
     if ($process -and !$process.HasExited) {
         $process.Kill()

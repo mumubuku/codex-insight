@@ -2,6 +2,7 @@
 import {computed,ref,shallowRef,watch,onBeforeUnmount,onMounted,nextTick} from 'vue'
 import {Search,ArrowUpRight,Archive,Files,History,ChevronDown,X,ShieldCheck,Square,LockKeyhole,Terminal,Code2,MessageSquare,FolderSearch,RotateCcw,FileSearch,ChevronLeft,ChevronRight,AlertTriangle,UserRound,Bot,TextSearch} from 'lucide-vue-next'
 import {postApi} from './profiles.js'
+import SearchIndex from './SearchIndex.vue'
 import {stamp,fmt} from './useMonitor'
 import {kindName,searchKinds,buildSearch,highlight} from './searchTools'
 
@@ -72,7 +73,7 @@ async function search(){
       job=response.job;metrics.value=response
       if(response.hits.length)hits.value=hits.value.concat(response.hits)
       if(response.next<response.count)timer=setTimeout(()=>read(false),20)
-      else if(!response.done)timer=setTimeout(()=>read(false),420)
+      else if(!response.done)timer=setTimeout(()=>read(false),first?45:response.checked<50?110:260)
       else{running.value=false;release(job);job=''}
     }catch(e){
       if(token!==generation)return
@@ -114,6 +115,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',shortcut);stop()})
     <p>已清除关键词和搜索结果。关闭右上角的隐私模式后可以重新搜索。</p>
   </div>
   <template v-else>
+    <SearchIndex :profiles="profiles" :profile="profile" :active="active" @cleared="reset"/>
     <form class="card hs-form" autocomplete="off" @submit.prevent="search">
       <div class="hs-line">
         <label class="hs-box">
@@ -146,7 +148,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',shortcut);stop()})
       <div class="hs-options">
         <label><input type="checkbox" v-model="form.includeAgents">含后台会话</label>
         <label><input type="checkbox" v-model="form.preview">显示脱敏片段</label>
-        <span><ShieldCheck :size="15"/>仅搜索时读取本机日志，关键词和片段不写入索引</span>
+        <span><ShieldCheck :size="15"/>在本机搜索，不保存查询词</span>
       </div>
       <div v-if="form.allProfiles||form.preview" class="hs-note">
         <span v-if="form.allProfiles">本次搜索包含所有已添加环境。</span>
@@ -170,7 +172,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',shortcut);stop()})
         <div aria-live="polite"><h2>{{running?'正在搜索':stopped?'搜索已停止':'搜索结果'}}</h2>
           <span>{{fmt(hits.length)}} 条匹配 · {{fmt(totalChats)}} 个会话</span>
         </div>
-        <small>已检查 {{fmt(metrics.checked||0)}} / {{fmt(metrics.total||0)}} 个会话 · 按会话最近更新排序</small>
+        <small>已检查 {{fmt(metrics.checked||0)}} / {{fmt(metrics.total||0)}} 个会话<template v-if="metrics.indexed"> · {{fmt(metrics.indexed)}} 个使用全文索引</template> · 按会话最近更新排序</small>
       </div>
       <div v-if="running" class="hs-progress"><i :style="{width:progress+'%'}"></i></div>
       <div v-if="issue" class="hs-note" role="status">{{issue}}</div>
@@ -221,6 +223,7 @@ onBeforeUnmount(()=>{window.removeEventListener('keydown',shortcut);stop()})
 .hs{display:grid;gap:18px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .hs-heading{padding-bottom:0;min-width:0}
 .hs-heading h1{flex-shrink:0}
+@media(min-width:641px){.hs-heading{min-height:34px;padding-right:205px}}
 .hs-heading span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--sub);font-size:13px}
 .hs-form,.hs-guide{padding:22px 24px}
 .hs-line,.hs-filter,.hs-categories,.hs-options,.hs-meta,.hs-summary,.hs-pages,.hs-actions,.hs-options label,.hs-options span,.hs-meta span,.hs-select,.hs-scope,.hs-dates,.hs-box,.hs-help{display:flex;align-items:center;gap:10px}

@@ -1,10 +1,10 @@
-# Codex Insight 3.0
+# Codex Insight 3.1
 
-**[下载 3.0.0 运行包（ZIP）](https://github.com/mumubuku/codex-insight/releases/download/v3.0.0/Codex-Insight-3.0.0-runtime.zip)** · [发布说明](https://github.com/mumubuku/codex-insight/releases/tag/v3.0.0) · [SHA-256 校验文件](https://github.com/mumubuku/codex-insight/releases/download/v3.0.0/Codex-Insight-3.0.0-SHA256.txt)
+**[下载 Windows x64 安装包（MSI）](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-windows-x64.msi)** · [Windows 免安装 ZIP](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-windows-x64.zip) · [跨平台运行包](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-runtime.zip) · [SHA-256 校验](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-SHA256.txt) · [发布说明](https://github.com/mumubuku/codex-insight/releases/tag/v3.1.0)
 
-打开工作台，查看哪些 Codex 任务中断了，哪些会话消耗突然上升，哪些命令反复失败。需要找回之前的解决方案时，按 Ctrl K 搜索本机的聊天记录、文件、命令、代码和报错。
+打开工作台，查看哪些 Codex 任务需要处理、哪些会话用量突然上升、哪些命令反复失败。关掉浏览器后也可以从系统托盘收到提醒。按 **Ctrl + K** 搜索本机的对话、文件、命令、代码和报错。
 
-**快速开始**　准备 Java 8 和本机 Codex 会话日志，完整解压 `Codex-Insight-3.0.0-runtime.zip`。Windows 双击 `Start.cmd` 打开 [本机工作台](http://127.0.0.1:17836/)。源码包需要先构建。日志分析不调用模型，无需 API Key。
+**快速开始**　Windows x64 安装 MSI 后在开始菜单打开 Codex Insight。也可以完整解压 Windows ZIP，双击 `Codex Insight.exe`。两种都自带 Java 8，只需有本地 Codex 会话记录。统计与搜索全程在本机完成，不调用模型，无需 API Key。
 
 [运行说明](#运行) · [多账号与环境](#多账号与环境) · [统计口径](#口径) · [隐私](#隐私) · [构建源码](#二次开发)
 
@@ -17,10 +17,12 @@
 - **工作台** 默认汇总所有已连接环境近 7 天的主会话。点击「待核对」「用量预警」或「重复与停滞」查看依据。末轮已继续时，原来的报错会留在恢复中心。状态可设为已处理、稍后提醒或撤销。判断以环境、会话和轮次区分，新轮次重新判断。
 - **用量预警** 在「提醒规则」里选择 5、15、30 或 60 分钟。默认 15 分钟内未缓存输入达到 50 万、输出达到 5 万或总输入加输出达到 1,000 万 Token 时提示。另有独立的历史比较，需具备至少三个有效样本，默认要求未缓存输入至少 5 万且达到参考值 4 倍。阈值可调，界面标明可关闭的规则。
 - **重复失败和疑似空转** 同一命令反复失败、时间窗内同类错误多次出现且最近两轮均报错、长时间未见结束记录时可查看具体信号。默认静默 30 分钟才提示核实。重复操作需同时符合计数、失败或压缩、未见成功变更等条件。只有日志出现明确输入或审批请求时才显示对应提示。无法根据日志断定卡死，工具不会自动停止任务或重试命令。
-- **通知** 在提醒规则中主动开启并允许浏览器通知。需保持页面打开，默认每 8 秒检查一次。首次打开仅建立当前状态，通知只显示新增数量，不显示项目或账号名。系统勿扰模式、页面休眠、浏览器权限会影响送达。
+- **系统托盘** 在「工作台 → 提醒规则」勾选「系统托盘提醒」并保存。可发送测试通知。双击托盘图标打开工作台，右键可以暂停、恢复或退出。保持进程运行，关闭浏览器后约每 8 秒检查一次。首次开启、规则变化及重启只建立当前状态，之后只通知新增数量。浏览器通知可单独开启，需保持页面打开。托盘接管后会抑制浏览器重复提醒。系统勿扰、通知权限等可能影响实际送达。
 - **历史搜索** 按 Ctrl K 或 Command K。关键词以空格分隔，要求同一条记录包含所有词。默认搜当前环境，支持主动选全部环境、按目录和日期缩小范围、只搜归档或包含后台任务。点击「定位轮次」进入恢复中心。日志缺少轮次标识时仍可查看会话详情。
 
-![跨环境查找之前的对话](docs/search.png)
+- **可选全文索引** 在历史搜索右上角展开「全文索引」，选择环境，阅读存储说明并确认。可以查看建立进度、记录数和磁盘占用，手动重建或关闭并删除。索引按环境独立生效，缺少索引、日志改动尚未同步或索引不可用时自动查原日志。支持单个汉字、双字、英文片段和代码。大文件首次建立索引需要一些时间，请预留足够磁盘空间。
+
+![历史搜索与本机索引](docs/search.png)
 
 <details>
 <summary>查看会话图谱、恢复中心、Token 透视和画像</summary>
@@ -47,18 +49,22 @@
 
 ## 运行
 
-1. 取得 `Codex-Insight-3.0.0-runtime.zip` 并完整解压。若只有源码，请按二次开发一节先构建。
-2. 解压到可写目录，保留 `Start.cmd`、`Stop.cmd`、`control.ps1` 和 `codex-insight.jar` 在一起。双击 `Start.cmd`，浏览器会打开 [任务工作台](http://127.0.0.1:17836)。再次双击可复用当前实例。
-3. Windows 关闭浏览器后仍会继续采集。双击 `Stop.cmd` 停止通过脚本启动的实例。默认不注册开机自启。
-4. macOS 或 Linux 可在解压目录执行 `sh start.sh`，浏览器打开脚本提示的本机地址，按 Ctrl+C 停止。已检查脚本语法和异常分支，尚未做 macOS、Linux 真机验证。使用 JAR 需要本机 Java、SQLite JDBC 和 zstd-jni 支持相应系统架构。
+| 下载文件 | 启动方法 |
+| --- | --- |
+| [Windows x64 安装版](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-windows-x64.msi) | 仅为当前用户安装，默认在 `%LOCALAPPDATA%\Codex Insight`。打开开始菜单里的 Codex Insight。 |
+| [Windows x64 免安装版](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-windows-x64.zip) | 完整解压到可写目录，双击 `Codex Insight.exe`。不要单独移动 EXE 或 runtime 目录。 |
+| [跨平台版](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-runtime.zip) | 需本机 Java 8。Windows 双击 `Start.cmd`，macOS / Linux 在解压目录执行 `sh start.sh`，按 Ctrl+C 停止。 |
+| [源码](https://github.com/mumubuku/codex-insight/releases/download/v3.1.0/Codex-Insight-3.1.0-source.zip) | 供开发者使用，需要先构建。 |
 
-运行环境优先使用 Java 8，已经过 Windows x64 的 Temurin 8 验证。可将 `INSIGHT_JAVA` 设为 java.exe 的绝对路径。运行无需 Node、Maven 或 Python。若本机策略限制脚本，可在解压目录的 PowerShell 或 CMD 中直接运行以下命令，浏览器打开上面的地址，用 Ctrl+C 停止。
+- 打开 [本机工作台](http://127.0.0.1:17836/)。Windows 版重复打开会复用实例。关闭浏览器后继续采集，可从托盘退出，或在同目录运行 `Stop.cmd`。不注册开机自启。自带的 Temurin 8 仅供本程序使用，不更改系统 Java 配置。Windows 启动器使用系统自带的 .NET Framework 4.x。安装包与启动器未进行商业代码签名，Windows 可能提示未知发布者，请核对下载来源与校验值。
+- 安装、升级或卸载前请先从托盘退出运行中的版本。卸载时保留 `data` 内的个人数据。若启用了全文索引，请在卸载前按需关闭并删除。可在 Windows 设置的已安装应用中卸载。
+- 已验证 Windows 11 x64。macOS 和 Linux 已做脚本检查，尚未真机验收。需要 SQLite JDBC 和 zstd-jni 支持本机架构。无图形环境请设置 `INSIGHT_TRAY=false`。跨平台脚本无法运行时，可在解压目录使用以下命令，按 Ctrl+C 停止。
 
 ```shell
 java -Xmx320m "-Dfile.encoding=UTF-8" -jar codex-insight.jar
 ```
 
-首次启动会读历史日志。后续从独立索引的断点继续。升级时先停止旧版本，解压到新目录即可。3.0 使用独立的 `insight-v3.db`，从现有日志重建，无须复制个人索引。默认目录为当前用户的 `.codex`，可在启动前设置以下环境变量。改变来源后先停止原实例再启动。
+首次启动会读历史日志。后续从独立索引的断点继续。**从 3.0 升级** 时先停旧版。沿用原先的 `INSIGHT_DATA` 与 `CODEX_HOME` 可复用环境列表及 `insight-v3.db`。也可以新目录启动，从现有日志自动重建统计，手动连接其他环境。默认不建立全文索引。改变来源或端口前先停止原实例。
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -67,6 +73,7 @@ java -Xmx320m "-Dfile.encoding=UTF-8" -jar codex-insight.jar
 | `INSIGHT_HOMES` | 用户主目录下的 `.codex-insight/homes` | 新建环境的保存位置，独立于统计库和程序目录 |
 | `INSIGHT_CODEX` | 自动查找 | 官方 CLI 可执行文件的绝对路径，仅影响启动和登录检查 |
 | `INSIGHT_PORT` | 17836 | 本地 HTTP 端口。用停止脚本时沿用相同端口 |
+| `INSIGHT_TRAY` | 启动器和脚本默认为 true，直接运行 JAR 默认为 false | 请求加载系统托盘图标。通知需要另行开启 |
 
 “全部目录”按工作目录分组。同一个项目若在多个子目录启动会话，会有多个筛选项。分组只筛选列表，顶栏和用量分析显示全部目录的统计。搜索支持标题、模型、目录名或会话 ID。活跃表示近 5 分钟有事件。高占用表示最近一次已知窗口占用达到 80%，不代表一定会触发压缩。
 
@@ -97,13 +104,12 @@ java -Xmx320m "-Dfile.encoding=UTF-8" -jar codex-insight.jar
 
 ## 隐私
 
-历史搜索仅在主动查询时读取日志，不把消息全文和查询词写入统计库。默认关闭片段预览。开启后，命令参数、补丁和错误仍仅报告匹配，部分敏感内容会被遮盖，规则可能有遗漏。每次最多 8 个词、160 字符，最多 480 条命中或 5 分钟。超大或异常记录会跳过并计数。启用隐私模式会取消搜索并清空页面中的搜索结果。
+**全文索引默认关闭。** 默认搜索按需读取本地日志。开启后，程序会为指定环境建立独立的 `history-v1.db`。可检索的消息、命令、文件路径、报错与补丁代码等将以**明文**保存，可能包含敏感信息。查询词不写入索引。请将数据目录放在可信、非共享、不同步的位置。
 
-`data` 下的环境清单包含别名和绝对路径。为比对重复操作，统计库还保存会话内的命令摘要，不含原始参数。提醒规则和处理状态保存在当前浏览器。页面的环境列表、标题和搜索命中仅供本机使用，请勿将端口暴露到局域网或公网。仅分享干净的发行包。
-
-3.0 在本机内存里解析错误、命令和部分消息来提取分类，索引只保存统计、分类和必要标识。恢复中心仅在点按“按需查看变更文件名”时重读对应会话文件，最多返回 50 个去重后的文件名，不含目录或内容。隐藏标题会清空文件名预览和搜索框。隐藏功能仅影响界面，不能替代访问控制。本机接口无登录鉴权。
-
-本工具没有模型调用或远端分析服务。标题、目录标签和模型可由本机网页读取，右上眼睛图标只影响界面显示。原始消息、命令参数、文件内容和标题不写入统计库。标题只在内存中显示。索引及导出文件包含会话标识和时间，分享程序请只分享干净的发行包。日志位于 data 下。不要把未鉴权的本地服务转发到公网。
+- 选择「关闭并删除」会移除该环境的全文索引和开关标志，保留原始日志、统计库与登录。若删除失败，可在释放文件占用后重试。隐藏标题、移除环境或卸载应用不会删除全文索引。断开后可重新连接原目录进行删除。
+- 默认关闭片段预览。预览中的命令、补丁和错误只报告匹配，部分敏感内容会被遮盖，规则可能遗漏。每次最多 8 个词、160 个字符，最多 480 条命中或 5 分钟。超大或异常记录会跳过并计数。隐私模式取消当前检索、清空搜索结果，不能替代访问控制。
+- 统计库 `insight-v3.db` 仅保存统计、分类、命令摘要和必要标识。标题来自本机状态库。环境清单含别名与绝对路径。规则和任务处理标记保存在浏览器，使用托盘时也会同步到本机 `tray-*.json`。提醒只显示新增数量。
+- 只监听本机回环地址，接口没有用户登录鉴权。不要转发到局域网或公网。请只分享干净的发行包，勿分享个人运行目录、数据库、日志或未经检查的导出文件。
 
 ## 常见问题
 
@@ -124,6 +130,7 @@ java -Xmx320m "-Dfile.encoding=UTF-8" -jar codex-insight.jar
 - macOS / Linux 上可设置 `JAVA8_HOME` 和可选的 `INSIGHT_MAVEN` 后执行 `sh build.sh`。两个构建脚本均执行前端与 Java 测试。在 frontend 内执行 `node --test` 可单独运行前端逻辑测试。
 - `GET /api/turns?after=0&until=...` 按序号分页返回轮次，每页最多 500 条。取概览的 `turnSeq` 为上限，下一页用 `next` 作 after。按会话 ID 和轮次 key 覆盖旧行，`turnEpoch` 或进程实例改变时清空再拉取。文件名预览使用 `GET /api/session/{id}/changes?turn=...`。
 
-- 3.0 的环境接口为 `GET /api/profiles`，用量与任务快照为 `GET /api/desk?minutes=15`。既有只读接口支持 `profile` 参数。环境变更、CLI 和检索使用同源 POST 请求及进程内令牌。只监听本机，所有登录交由 CLI 处理。
+- 环境接口为 `GET /api/profiles`，用量与任务快照为 `GET /api/desk?minutes=15`。托盘状态与配置使用 `/api/tray`，索引使用 `/api/search/index`。环境变更、CLI、搜索和设置需要同源 POST 与进程令牌。退出接口额外校验实例且不接受浏览器请求。
+- **构建 Windows 包** 在 Windows x64 先完成上述 JDK 8 构建，再用 Python 3.10+ 执行 `python scripts/package-windows.py`。需 .NET Framework 4.x 编译器。脚本校验下载的 Temurin 8u504、对应源码与 WiX 3.14.1 的 SHA-256，生成当前用户安装版与便携版。可通过 `--cache` 指定依赖缓存，`--out` 指定输出目录。运行时来源和许可见 [RUNTIME.txt](RUNTIME.txt)。
 
 这是独立的个人工具，与 OpenAI 官方客户端分开维护。第三方依赖声明见 [THIRD_PARTY.txt](THIRD_PARTY.txt)。

@@ -39,8 +39,12 @@ final class HistorySearchLog {
     private final String[] terms;
     private final BooleanSupplier stop;
     private final LinkedHashMap<String,Hit> matches = new LinkedHashMap<>();
-    private boolean otherSession, otherTurn;
-    private String active = "";
+    // These fields describe the parser at the last complete newline, for append-only indexing.
+    boolean otherSession, otherTurn;
+    String active = "";
+    long offset;
+    interface Sink { void record(String kind, String text, long ts, String turn); }
+    private final Sink sink;
     int skipped;
     boolean overflow;
 
@@ -49,7 +53,17 @@ final class HistorySearchLog {
         this.session = session;
         this.limit = limit;
         this.stop = stop;
+        this.sink = null;
         terms = query.query.toLowerCase(Locale.ROOT).trim().split("\\s+");
+    }
+
+    HistorySearchLog(Session session, BooleanSupplier stop, Sink sink) {
+        this.q = new Query();
+        this.session = session;
+        this.limit = 0;
+        this.stop = stop;
+        this.sink = sink;
+        terms = new String[0];
     }
 
     static String display(String text, int max) {
@@ -70,6 +84,10 @@ final class HistorySearchLog {
 
     private void find(String kind, String text, long ts, String turn) {
         if (!includes(kind) || !inRange(ts) || text == null || text.isEmpty()) return;
+        if (sink != null) {
+            sink.record(kind, text, ts, turn);
+            return;
+        }
         String lower = text.toLowerCase(Locale.ROOT);
         int first = Integer.MAX_VALUE;
         for (String keyword : terms) {
@@ -116,15 +134,21 @@ final class HistorySearchLog {
         }
     }
 
-    void scan() throws IOException {
+    void title() {
         if (includes("title")) find("title", session.searchTitle + " " + session.sid, session.updated, "");
+    }
+
+    void scan() throws IOException {
+        if (sink == null) title();
         if (q.kind.equals("title") || session.path == null || stop.getAsBoolean()) return;
         boolean compressed = session.path.toString().endsWith(".zst");
         try (FileChannel ch = FileChannel.open(session.path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = ch.size();
+            if (offset > size) throw new IOException("Truncated log");
+            ch.position(offset);
             InputStream raw = Channels.newInputStream(ch);
             try (InputStream in = compressed ? new ZstdInputStream(raw).setLongMax(27) : raw) {
-                read(in, compressed ? Long.MAX_VALUE : size, compressed);
+                read(in, compressed ? Long.MAX_VALUE : size - offset, compressed);
             }
         }
     }
@@ -179,7 +203,7 @@ final class HistorySearchLog {
     private static final class Line {
         private byte[] bytes = new byte[8192];
         private int used;
-        private boolean image, escaped, checked, omit;
+        private boolean image, escaped, checked, omit, oversized;
         private static final byte[] DATA = "\"data:image/".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         private boolean imageStart() {
             if (used <= DATA.length) return false;
@@ -201,7 +225,7 @@ final class HistorySearchLog {
         }
         void reset() {
             used = 0;
-            image = escaped = checked = omit = false;
+            image = escaped = checked = omit = oversized = false;
         }
         boolean append(byte[] src, int start, int end) {
             for (int j = start; j < end; j++) {
@@ -232,6 +256,7 @@ final class HistorySearchLog {
     private void read(InputStream in, long remaining, boolean archive) throws IOException {
         byte[] bytes = new byte[64*1024];
         Line line = new Line();
+        long position = offset;
         while (remaining > 0 && !stop.getAsBoolean()) {
             int n = in.read(bytes, 0, (int)Math.min(bytes.length, remaining));
             if (n < 0) break;
@@ -244,15 +269,23 @@ final class HistorySearchLog {
                     if (line.used == 0 && i < n) {
                         if (len > 0 && (len < 4096 || !irrelevant(bytes,start,len))) parse(bytes, start, len);
                     } else {
-                        if (!line.append(bytes,start,i)) skipped++;
+                        if (!line.append(bytes,start,i)) line.oversized = true;
                         if (i < n && !line.omit) parse(line.bytes, 0, line.used);
                     }
                 }
-                if (i < n) line.reset();
+                if (i < n) {
+                    if (line.oversized) skipped++;
+                    if (!archive) offset = position + i + 1;
+                    line.reset();
+                }
                 start = i + 1;
             }
+            position += n;
         }
-        if (archive && line.used > 0 && !line.omit && !stop.getAsBoolean()) parse(line.bytes, 0, line.used);
+        if (archive && line.used > 0 && !stop.getAsBoolean()) {
+            if (line.oversized) skipped++;
+            if (!line.omit) parse(line.bytes, 0, line.used);
+        }
     }
 
     private static final class BoundedParser extends JsonParserDelegate {
@@ -373,6 +406,12 @@ final class HistorySearchLog {
                 text = text.substring(text.indexOf("</in-app-browser-context>")+"</in-app-browser-context>".length()).trim();
             else return;
         }
+        accept(role, text, ts, turn);
+    }
+
+    // A fenced block is its own result only in code mode. The index stores the assistant
+    // message once, then reuses the same code extraction and final match as a live scan.
+    void accept(String role, String text, long ts, String turn) {
         if (q.kind.equals("code") && "assistant".equals(role)) {
             int pos = 0, marker;
             while ((marker = text.indexOf("\u0060\u0060\u0060", pos)) != -1) {

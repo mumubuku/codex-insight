@@ -110,6 +110,11 @@
 .wd-modalhead{padding:14px 22px;border-bottom:1px solid var(--rule)}
 .wd-formbody{overflow:auto;padding:0 22px 22px}
 .wd-formbody h3{font-size:15px;margin:18px 0 8px}
+.wd-tray{padding:13px 15px 8px;background:var(--hover);border:1px solid var(--rule);border-radius:10px;margin:9px 0 14px}
+.wd-tray-top,.wd-tray-toggle,.wd-tray-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wd-tray-toggle{cursor:pointer;font-size:13px;font-weight:600}
+.wd-tray-top span,.wd-tray-actions small{margin-left:auto;color:var(--sub);font-size:12px}
+.wd-tray-actions{margin-bottom:5px}.wd-tray-actions button{font-size:12px;color:var(--brand);font-weight:600}
 .wd-formbody p{font-size:12px;color:var(--sub);line-height:1.75;margin:6px 0}
 .wd-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 15px;margin:12px 0}
 .wd-settings-grid label,.wd-checks label,.wd-notify{font-size:13px;color:var(--sub)}

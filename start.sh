@@ -14,6 +14,7 @@ case "$port" in
 esac
 [ "$port" -le 65535 ] || fail 'Set INSIGHT_PORT to a number between 1 and 65535.'
 export INSIGHT_PORT="$port"
+export INSIGHT_TRAY="${INSIGHT_TRAY:-true}"
 # The application resolves CODEX_HOME and INSIGHT_DATA from the environment.
 [ -n "${CODEX_HOME:-}" ] || unset CODEX_HOME
 [ -n "${INSIGHT_DATA:-}" ] || unset INSIGHT_DATA

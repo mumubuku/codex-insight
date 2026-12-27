@@ -11,6 +11,8 @@ const emit=defineEmits(['visit'])
 const tab=ref('all'),env=ref(''),keyword=ref(''),sort=ref('priority'),focus=ref(''),page=ref(0)
 const panel=ref(null),editor=ref(null),draft=ref({}),copied=ref(false),preview=ref(null)
 const snooze=ref(30),noticeInfo=ref(''),feedback=ref('')
+const trayOn=ref(false),resume=ref(false),testFeedback=ref(''),testing=ref(false)
+const trayActive=computed(()=>props.desk.tray?.available&&props.desk.tray.enabled)
 const size=7
 const environments=computed(()=>props.desk.data?.profiles||props.profiles||[])
 const envLabel=(id)=>{
@@ -122,8 +124,16 @@ async function copy(){
 }
 function openSettings(){
   draft.value={...props.desk.cfg}
+  trayOn.value=trayActive.value
+  resume.value=false
+  testFeedback.value=''
   noticeInfo.value=''
   editor.value.showModal()
+}
+async function testNotice(){
+  testing.value=true
+  testFeedback.value=await props.desk.testTray()?'测试通知已交给系统。未看到时请检查系统通知设置。':'未能发送，请检查托盘状态。'
+  testing.value=false
 }
 async function notification(e){
   draft.value.notify=e.target.checked
@@ -134,9 +144,8 @@ async function notification(e){
     noticeInfo.value=props.desk.permissionState==='unsupported'?'当前浏览器不支持桌面通知。':'未获授权，请在浏览器站点设置中允许通知。'
   }else noticeInfo.value='保存后只提醒新出现的信号。'
 }
-function save(){
-  props.desk.apply(draft.value)
-  editor.value.close()
+async function save(){
+  if(await props.desk.configure(draft.value,trayOn.value,resume.value))editor.value.close()
 }
 </script>
 <template>
@@ -150,14 +159,15 @@ function save(){
         <option value="">全部环境</option>
         <option v-for="p in environments" :key="p.id" :value="p.id">{{envLabel(p.id)}}{{p.id===profile?' · 当前':''}}</option>
       </select><ChevronDown/></label>
-      <button class="border wd-btn wd-preferences" @click="openSettings"><SlidersHorizontal/>提醒规则<component :is="desk.cfg.notify?BellRing:Bell" :size="14"/></button>
+      <button class="border wd-btn wd-preferences" @click="openSettings"><SlidersHorizontal/>提醒规则<component :is="desk.cfg.notify||trayActive?BellRing:Bell" :size="14"/></button>
       <button class="icon border" title="刷新工作台" @click="desk.refresh()" :disabled="desk.loading"><RefreshCw :class="{spin:desk.loading}"/></button>
     </div>
   </div>
   <div class="banner" v-if="desk.offline"><CircleAlert :size="16"/>工作台连接中断，现有内容只代表上次同步。<button @click="desk.refresh()">重试</button></div>
   <div v-else-if="desk.failures.length" class="banner"><Activity :size="16"/>有 {{desk.failures.length}} 个环境正在建立索引或暂时不可用，当前仅展示可用环境。</div>
   <div v-if="desk.storageFailed" class="banner">浏览器存储不可用，设置和标记仅在当前页面有效。</div>
-  <div v-if="desk.cfg.notify&&(desk.permissionState!=='granted'||desk.noticeFailed)" class="banner">桌面通知暂不可用，请检查浏览器的站点权限。工作台提醒仍可查看。</div>
+  <div v-if="desk.trayError" class="banner">{{desk.trayError}}</div>
+  <div v-if="!trayActive&&desk.cfg.notify&&(desk.permissionState!=='granted'||desk.noticeFailed)" class="banner">桌面通知暂不可用，请检查浏览器的站点权限。工作台提醒仍可查看。</div>
 
   <div class="wd-tiles">
     <button v-for="[key,Icon,note] in summary" :key="key" class="card wd-tile" :class="'wd-'+key" :aria-pressed="tab===key" @click="tab=tab===key?'all':key">
@@ -309,14 +319,30 @@ function save(){
         </div>
         <p>重复操作还需有压缩或失败、且未见成功变更。无新记录只提示核对，不推断卡死或等待审批。填 0 关闭对应条件。</p>
         <h3>系统通知</h3>
+        <div class="wd-tray">
+          <div class="wd-tray-top">
+            <label class="wd-tray-toggle"><input type="checkbox" v-model="trayOn" :disabled="!desk.tray?.available" @change="resume=trayOn">系统托盘提醒</label>
+            <span>{{!desk.tray?'正在连接':!desk.tray.available?'托盘不可用':trayActive?(desk.tray.paused?'已暂停':'后台提醒中'):'未开启'}}</span>
+          </div>
+          <template v-if="desk.tray?.available">
+            <p>关闭浏览器后仍会检查新提醒。规则和处理标记同步到本机服务。可从系统托盘重新打开工作台、暂停或退出。</p>
+            <div class="wd-tray-actions">
+              <button type="button" :disabled="testing" @click="testNotice">发送测试通知</button>
+              <button type="button" v-if="trayOn&&desk.tray.paused" @click="resume=!resume">{{resume?'保存后恢复提醒':'恢复托盘提醒'}}</button>
+              <small v-if="desk.tray.checked">上次检查 {{clock(desk.tray.checked)}}</small>
+            </div>
+          </template>
+          <p v-else>{{desk.tray?.error||'请在支持系统托盘的桌面上启动 Windows 版，或启动前设置 INSIGHT_TRAY=true。当前可以使用浏览器通知。'}}</p>
+          <p role="status" v-if="testFeedback||desk.trayError">{{desk.trayError||testFeedback}}</p>
+        </div>
         <label class="wd-notify"><input type="checkbox" :checked="draft.notify" @change="notification">允许浏览器发送桌面通知</label>
         <p v-if="noticeInfo" role="status">{{noticeInfo}}</p>
-        <p>保持页面打开时，约每 8 秒检查一次所有环境，只通知新出现的提醒，不显示标题或内容。浏览器后台节流可能造成延迟。规则与处理标记保存在本机浏览器。</p>
+        <p>浏览器通知需页面保持打开。启用托盘后由托盘统一提醒，避免重复。约每 8 秒检查所有环境，通知仅显示新增数量。</p>
       </div>
       <div class="wd-buttons">
-        <button type="button" class="wd-link" @click="draft={...defaults};noticeInfo=''"><RotateCcw :size="14"/>恢复默认</button>
+        <button type="button" class="wd-link" @click="draft={...defaults};noticeInfo='';trayOn=false;resume=false"><RotateCcw :size="14"/>恢复默认</button>
         <button class="border wd-btn" type="button" @click="editor.close()">取消</button>
-        <button class="wd-primary-btn" type="submit">保存规则</button>
+        <button class="wd-primary-btn" type="submit" :disabled="desk.traySaving||!desk.tray">{{desk.traySaving?'同步中…':'保存规则'}}</button>
       </div>
     </form>
   </dialog>

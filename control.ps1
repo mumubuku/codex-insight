@@ -2,6 +2,19 @@ param([switch]$Stop, [switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $jar=Join-Path $PSScriptRoot 'codex-insight.jar'
+$launcher=Join-Path $PSScriptRoot 'Codex Insight.exe'
+if (Test-Path -LiteralPath $launcher -PathType Leaf) {
+    $options=@()
+    if ($Stop) { $options+='--stop' }
+    if ($NoBrowser) { $options+='--no-browser' }
+    $options+='--quiet'
+    # Wait for the launcher only. A pipeline or -Wait can also wait for its Java child.
+    $entry=Start-Process -FilePath $launcher -ArgumentList $options -WindowStyle Hidden -PassThru
+    $null=$entry.Handle
+    $entry.WaitForExit()
+    exit $entry.ExitCode
+}
+if (!$env:INSIGHT_TRAY) { $env:INSIGHT_TRAY='true' }
 $port=17836
 if ($env:INSIGHT_PORT) { $port=[int]$env:INSIGHT_PORT }
 if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid INSIGHT_PORT.' }
@@ -23,8 +36,11 @@ if ($Stop) {
     if ($owner) {
         $ownedProcess=Get-Process -Id $owner -ErrorAction Stop
         if (!$ownedProcess.HasExited) {
-            $ownedProcess.Kill()
-            if (!$ownedProcess.WaitForExit(10000)) { throw 'Still waiting for the server to stop.' }
+            $status=Invoke-RestMethod "$url/api/status" -TimeoutSec 4 -MaximumRedirection 0
+            $info=Invoke-RestMethod "$url/api/profiles" -TimeoutSec 4 -MaximumRedirection 0
+            $payload=@{instance=$status.instance} | ConvertTo-Json -Compress
+            Invoke-RestMethod "$url/api/tray/exit" -Method Post -TimeoutSec 6 -MaximumRedirection 0 -Headers @{'X-Insight-Token'=$info.token} -ContentType 'application/json' -Body $payload | Out-Null
+            if (!$ownedProcess.WaitForExit(20000)) { throw 'Still waiting for the server to stop.' }
         }
         Set-Content -Encoding ASCII -LiteralPath $pidFile -Value 0
         Write-Output 'Codex Insight stopped.'
@@ -46,7 +62,8 @@ if (!$owner) {
     }
     if (!(Test-Path -LiteralPath $jar)) { throw 'Source checkout. Run build.ps1 first or download the Windows runtime ZIP from GitHub Releases.' }
     $jdk=Get-ChildItem -Path "$env:ProgramFiles\Eclipse Adoptium\jdk-8*\bin\java.exe","$env:ProgramFiles\Java\jdk1.8*\bin\java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($env:INSIGHT_JAVA) { $java=$env:INSIGHT_JAVA }
+    if (Test-Path -LiteralPath "$PSScriptRoot\runtime\bin\java.exe") { $java="$PSScriptRoot\runtime\bin\java.exe" }
+    elseif ($env:INSIGHT_JAVA) { $java=$env:INSIGHT_JAVA }
     elseif ($jdk) { $java=$jdk.FullName }
     elseif ($env:JAVA_HOME -and (Test-Path "$env:JAVA_HOME\bin\java.exe")) { $java="$env:JAVA_HOME\bin\java.exe" }
     else { $java=(Get-Command java.exe -ErrorAction Stop).Source }

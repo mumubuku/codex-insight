@@ -107,7 +107,7 @@ async function copy(){
       <details :open="!meta.interactive"><summary>在 {{meta.windows?'PowerShell':'终端'}} 中手动执行</summary><code>{{snippet||'无法安全生成此路径的命令。'}}</code>
        <button type="button" class="link" @click="copy" :disabled="!snippet"><Copy/>{{copied?'已复制':'复制命令'}}</button></details>
     </template>
-    <p v-else-if="mode==='remove'">确定从 Insight 断开「{{picked?.name}}」？仅移除连接。会话、登录、已打开的 CLI 和本机索引都会保留。</p>
+    <p v-else-if="mode==='remove'">确定从 Insight 断开「{{picked?.name}}」？仅移除连接。会话、登录、已打开的 CLI 和本机索引都会保留。如需删除全文索引，请先在历史搜索中关闭该环境的索引。断开后可重新连接原目录再删除。</p>
     <template v-else>
       <label>环境别名<input maxlength="36" required v-model.trim="name" placeholder="例如，个人开发" autocomplete="off"></label>
       <label v-if="mode==='attach'">Codex 根目录<input maxlength="4096" required v-model="home" :placeholder="meta.windows?'例如 D:/Codex/work':'例如 /home/me/.codex-work'" autocomplete="off"></label>

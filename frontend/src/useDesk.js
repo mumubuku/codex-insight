@@ -1,5 +1,7 @@
 import {computed,ref,reactive,shallowRef,onMounted,onBeforeUnmount,watch} from 'vue'
 import {advanceNotices,markTask,settings,taskList} from './desk.js'
+import {postApi} from './profiles.js'
+import {ownsNotifications,trayPatch} from './localFeatures.js'
 
 const PREFERENCES='insight3.desk.options',DECISIONS='insight3.desk.tasks'
 function load(key){
@@ -11,6 +13,54 @@ function permission(){
 export function useDesk(profiles,profile,hidden){
   const cfg=shallowRef(settings(load(PREFERENCES)))
   const marks=shallowRef(load(DECISIONS))
+  const tray=shallowRef(null),trayError=ref(''),traySaving=ref(false)
+  let trayVersion=0,writes=Promise.resolve(),queued=0
+  async function trayStatus(){
+    if(!alive||queued)return
+    const v=++trayVersion
+    try{
+      const r=await fetch('/api/tray',{cache:'no-store',signal:AbortSignal.timeout(6500)})
+      if(!r.ok)throw Error()
+      const state=await r.json()
+      if(!alive||v!==trayVersion)return
+      const restore=ownsNotifications(state)&&!ownsNotifications(tray.value)
+      tray.value=state
+      if(restore){
+        if(state.options)apply({...state.options,notify:cfg.value.notify},false)
+        if(state.marks)marks.value=state.marks
+      }
+    }catch{
+      if(v===trayVersion&&alive&&!tray.value)tray.value={error:'无法连接托盘服务，请稍后重试。'}
+    }
+  }
+  function writeTray(patch){
+    queued++
+    trayVersion++
+    const next=writes.then(async()=>{
+      try{
+        tray.value=await postApi('/api/tray',patch)
+        trayError.value=''
+        return true
+      }catch{
+        trayError.value='托盘设置未同步，请确认本地服务正在运行并重试。'
+        return false
+      }finally{queued--}
+    })
+    writes=next
+    return next
+  }
+  async function configure(options,enabled,resume){
+    if(traySaving.value)return false
+    traySaving.value=true
+    try{
+      if(tray.value?.available){
+        const ok=await writeTray(trayPatch(tray.value,enabled,resume,options,marks.value))
+        if(!ok)return false
+      }
+      apply(options)
+      return true
+    }finally{traySaving.value=false}
+  }
   const data=shallowRef(null),loading=ref(false),offline=ref(false)
   const permissionState=ref(permission()),storageFailed=ref(false),noticeFailed=ref(false)
   const tasks=computed(()=>taskList(data.value,cfg.value,marks.value))
@@ -27,6 +77,7 @@ export function useDesk(profiles,profile,hidden){
   function mark(t,action){
     marks.value=markTask(marks.value,t,action,now.value)
     save(DECISIONS,marks.value)
+    if(tray.value?.available)writeTray({marks:marks.value})
   }
   function apply(options,persist=true){
     const old=cfg.value
@@ -46,7 +97,7 @@ export function useDesk(profiles,profile,hidden){
     permissionState.value=permission()
     const group=advanceNotices(notices,tasks.value,data.value.profiles)
     notices=group.next
-    if(!cfg.value.notify||permissionState.value!=='granted'||!group.fresh.length)return
+    if(ownsNotifications(tray.value)||!cfg.value.notify||permissionState.value!=='granted'||!group.fresh.length)return
     // No environment/session metadata in system notifications, even when titles are visible.
     const tag='insight-desk-'+group.fresh[0].key
     try{
@@ -87,7 +138,7 @@ export function useDesk(profiles,profile,hidden){
     if(e.key===PREFERENCES||e.key===null)apply(load(PREFERENCES),false)
   }
   function visibility(){
-    if(document.visibilityState==='visible'&&!loading.value)refresh()
+    if(document.visibilityState==='visible'&&!loading.value){trayStatus();refresh()}
   }
   watch(scope,(next,old)=>{
     if(!alive||next===old)return
@@ -95,8 +146,9 @@ export function useDesk(profiles,profile,hidden){
   })
   onMounted(()=>{
     alive=true
+    trayStatus()
     refresh()
-    timer=setInterval(()=>{if(!loading.value)refresh()},8000)
+    timer=setInterval(()=>{trayStatus();if(!loading.value)refresh()},8000)
     window.addEventListener('storage',sync)
     document.addEventListener('visibilitychange',visibility)
   })
@@ -107,5 +159,6 @@ export function useDesk(profiles,profile,hidden){
     document.removeEventListener('visibilitychange',visibility)
   })
   return reactive({cfg,data,now,tasks,count,failures,loading,offline,storageFailed,permissionState,
+    tray,trayError,traySaving,configure,testTray:()=>writeTray({test:true}),
     noticeFailed,windowOptions,refresh,apply,mark,allow})
 }

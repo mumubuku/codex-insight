@@ -1,4 +1,8 @@
 @echo off
+if exist "%~dp0Codex Insight.exe" (
+  start "" "%~dp0Codex Insight.exe"
+  exit /b 0
+)
 if not exist "%~dp0codex-insight.jar" (
   echo No JAR found. Download the Windows ZIP from GitHub Releases or run build.ps1 first.
   pause

@@ -1,0 +1,18 @@
+Codex Insight 3.1.0 - Windows x64 offline runtime
+
+The self-contained Windows packages include an unmodified Eclipse Temurin
+OpenJDK 8u504-b01 JRE for Windows x64. Eclipse Temurin is a trademark of
+the Eclipse Foundation. Codex Insight is an independent project.
+
+See runtime/LICENSE, runtime/ASSEMBLY_EXCEPTION, runtime/NOTICE and
+runtime/THIRD_PARTY_README for the applicable notices and terms.
+The JRE is provided under GPL-2.0 with the Classpath Exception.
+
+Corresponding OpenJDK sources are available alongside these packages as
+OpenJDK8U-jdk-sources_8u504b01.tar.gz, also available directly at
+https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u504-b01/OpenJDK8U-jdk-sources_8u504b01.tar.gz
+Build scripts:
+https://github.com/adoptium/temurin-build/tree/e6ba7dec3d07654074559310376a3ae89da5f4ac
+
+The smaller cross-platform runtime package does not bundle Java.
+See THIRD_PARTY.txt for additional dependency notices.

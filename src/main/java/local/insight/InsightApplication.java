@@ -18,7 +18,10 @@ import java.net.UnknownHostException;
 public class InsightApplication {
     static final String CLIENT_TOKEN=java.util.UUID.randomUUID().toString();
     public static void main(String[] args) {
-        SpringApplication.run(InsightApplication.class, args);
+        SpringApplication app=new SpringApplication(InsightApplication.class);
+        // Spring sets java.awt.headless before its environment is ready.
+        app.setHeadless(!TrayService.requested(args));
+        app.run(args);
     }
 
     // Applied after Boot's server properties, including SERVER_ADDRESS or a command-line override.

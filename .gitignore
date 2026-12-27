@@ -9,6 +9,11 @@
 *.sqlite
 *.sqlite3
 *.db
+*.db-journal
+history-v1.enabled
+*.pid.instance
+*.pid.lock
+__pycache__/
 *-wal
 *-shm
 *-journal

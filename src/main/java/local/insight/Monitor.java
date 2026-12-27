@@ -26,6 +26,7 @@ class Monitor {
     private static final Pattern NAME=Pattern.compile("([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\\.jsonl(?:\\.zst)?$");
     private final Path home;
     final InsightStore store;
+    final HistoryIndex fullText;
     private final int interval;
     private final String instance=UUID.randomUUID().toString();
     private final ConcurrentMap<SseEmitter,AtomicBoolean> clients=new ConcurrentHashMap<>();
@@ -53,6 +54,7 @@ class Monitor {
             @Value("${insight.interval}") int interval) throws Exception {
         this.home=Paths.get(root).toAbsolutePath().normalize();
         this.store=new InsightStore(Paths.get(data),home);
+        this.fullText=new HistoryIndex(store.directory);
         this.interval=interval;
         sender.allowCoreThreadTimeOut(true);
     }
@@ -186,6 +188,7 @@ class Monitor {
             }
             if(!ready)LOG.info("Local index ready: {} files, {} unavailable",count,failures);
             ready=true;healthy=true;scanned=count;lastCheck=System.currentTimeMillis();
+            if(fullText.needsUpdate(revision))fullText.refresh(searchFiles(),revision);
         } catch(Exception e){
             if(healthy)LOG.warn("Scan failed, last successful snapshot preserved ({})",e.getClass().getSimpleName());
             healthy=false;
@@ -272,6 +275,7 @@ class Monitor {
             clients.forEach((e,pending)->{if(!pending.get())e.complete();});
             clients.clear();
         }
+        fullText.close();
         store.close();
     }
 }

@@ -205,7 +205,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
 <div class="app" :class="{dark}">
 <header class="shell3"><div class="wrap">
   <div class="shellRow">
-    <button class="logo" title="返回工作台" @click="visit(7)"><img src="/mark.svg" alt="" width="34" height="34">Codex <strong>Insight</strong><small>3.0</small></button>
+    <button class="logo" title="返回工作台" @click="visit(7)"><img src="/mark.svg" alt="" width="34" height="34">Codex <strong>Insight</strong><small>3.1</small></button>
     <button class="omni" :class="{chosen:section===8}" title="搜索历史会话" aria-label="历史搜索" @click="visit(8)"><Search :size="16"/><span>搜索消息、文件、命令…</span><kbd>Ctrl K</kbd></button>
     <div class="topTools">
       <span class="connection" :class="{bad:!online||!status.healthy}"><i></i>{{!online?'连接中':!status.healthy?'采集异常':!ready?'正在索引':'实时同步'}}</span>
@@ -338,7 +338,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
   <component v-else :is="section===4?Recovery:section===5?TokenLab:Portrait" :key="status.instance" :sessions="all" :turns="turns" :focus-id="focusId" :focus-turn="focusTurn" :profile="profile" :hidden="hidden" :dark="dark" @open="inspect" @branch="visit(3,$event)" @recover="visit(4,$event)" @lab="visit(5,$event)"/>
  </template>
  </template>
- <footer><span>Codex Insight 3.0　 ·　 本机分析</span><span>{{section<=2?'顶部指标覆盖所有目录　·　迷你图显示近 24 小时':'本机日志分析　·　不调用模型'}}</span></footer>
+ <footer><span>Codex Insight 3.1　 ·　 本机分析</span><span>{{section<=2?'顶部指标覆盖所有目录　·　迷你图显示近 24 小时':'本机日志分析　·　不调用模型'}}</span></footer>
 </main>
 <div v-if="panel" class="overlay" @click.self="panel=''">
  <section class="drawer" role="dialog" aria-modal="true" :aria-label="panel==='help'?'统计说明':'会话详情'">
@@ -346,6 +346,8 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',key))
    <template v-if="panel==='help'">
     <div class="help">
     <h3>环境与待办怎样切换？</h3><p>工作台默认汇总所有环境。其余分析页跟随右上角的环境选择。用 Ctrl K 进入历史搜索，需要时再启用跨环境查询。环境管理提供独立的 Codex CLI 启动入口。打开隐私模式会隐藏标题及路径，分享前仍需检查导出文件。</p>
+    <h3>关闭页面后还有提醒吗？</h3><p>可以在工作台的「提醒规则」中开启系统托盘提醒。保持托盘进程运行，关掉浏览器仍会检查新任务。浏览器通知需保留页面。</p>
+    <h3>全文索引存什么？</h3><p>历史搜索默认按需读取日志。手动开启后，该环境的可搜索内容会以明文存入本机独立索引。在历史搜索中可关闭并删除。隐私模式只隐藏界面内容。</p>
     <h3>数据什么时候更新？</h3><p>默认每 2 秒检查本机新增日志。模型响应和上下文采样由 Codex 写入后显示，生成途中可能暂时没有新记录。右上角是服务最近一次成功扫描时间。</p>
     <h3>累计消耗和上下文有什么区别？</h3><p>累计消耗按响应 ID 去重，每次只计该次输入与输出。缓存算在输入中，推理算在输出中。继承的父会话累计值不计入分支，Token 总量不能换算为账号实际扣费。</p>
     <p>占用率取最近一条有效 token_count 的 last_token_usage.total_tokens 除以 model_context_window。与客户端扣除保留区、预估新增工具内容后的读数可能不同。压缩或切换窗口后等新采样，旧版无字段时显示暂无采样。</p>
